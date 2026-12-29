@@ -33,6 +33,7 @@ ASKS = {'y': 'target', 'x': 'pin', 'z': 'pin', 'w': 'paid', 'q': 'paid'}  # The 
 SORRY = 'Something went wrong here. Try again in a minute, or open your list.'
 ANSWER_WITHIN = 3600  # Seconds in which a typed number still answers the open question.
 GREETINGS = {'hi', 'hello', 'hey', 'hii', 'namaste', 'start', 'menu', 'list', 'products', 'my products'}
+WORDS = {'help', 'add', 'check', 'target', 'chart', 'bought', 'alerts', 'settings', 'pause', 'stop', 'resume', 'remove'}  # Commands without their /
 AMOUNT = re.compile(r'(?:₹|rs\.?|inr)?\s*(\d[\d,]{0,12}(?:\.\d{1,2})?)\s*(?:/-)?', re.I)
 
 
@@ -183,7 +184,8 @@ class Bot:
         OPEN[self.chat] = shown['message_id'], code or p.asin, what, monotonic()
 
     def wrote(self, message, waiting=None):
-        text = (message.get('text') or message.get('caption') or '').strip()
+        # Phones set to Hindi or Telugu can write their own digits. The rest of the bot only knows 0 to 9.
+        text = re.sub(r'\d', lambda digit: str(int(digit[0])), (message.get('text') or message.get('caption') or '').strip())
         command = re.fullmatch(r'/([a-z]+)(?:@\w+)?(?:\s+(.*))?', text, re.I | re.S)
         if command:
             return self.command(command[1].lower(), (command[2] or '').strip())
@@ -194,10 +196,11 @@ class Bot:
             return self.answered(*question, text)
         if re.search(r'amazon\.|amzn\.|flipkart\.', text, re.I) or re.fullmatch('B0[A-Z0-9]{8}', text):
             return self.add(text)
-        if text.casefold().strip('!. ') in GREETINGS:
+        word = text.casefold().strip('!?. ')
+        if word in GREETINGS:
             return self.show_list()
-        if text.casefold().strip('!?. ') == 'help':
-            return self.help()
+        if word in WORDS:
+            return self.command(word, '')
         items = self.list().items
         if re.search(r'https?://', text, re.I):
             return self.say(cards.unknown('I can only watch products from Amazon and Flipkart.', link=True))
@@ -229,7 +232,7 @@ class Bot:
             telegram.forget_old_commands(self.client, self.token, [self.chat])
         if name in ('start', 'list', 'status'):
             return self.show_list()
-        if name == 'alerts':
+        if name in ('alerts', 'settings'):
             return self.choose('', '', None)
         if name == 'bought':
             return self.show_bought()
@@ -238,7 +241,7 @@ class Bot:
                                           else 'That was for the old bot. Now everyone has their own account, so it isn’t needed.'))
         if name == 'stats' and self.is_owner():
             return self.numbers()
-        verb = {'check': 'c', 'target': 't', 'chart': 'g', 'pause': 'm', 'resume': 'm', 'remove': 'r'}.get(name)
+        verb = {'check': 'c', 'target': 't', 'chart': 'g', 'pause': 'm', 'stop': 'm', 'resume': 'm', 'remove': 'r'}.get(name)
         items = self.list().items
         if verb is None:
             return self.say(cards.unknown(f'I don’t know /{name}. Send me a product link from Amazon or Flipkart, or press a button below.'))
@@ -423,7 +426,6 @@ class Bot:
         if p.checked_at is None:
             return self.check(p.id, None)
         self.say(self.card(p.id, 'Added.'))
-        routes.cut_out(self.service)
         self.later(p.id)
         return None
 
@@ -443,7 +445,7 @@ class Bot:
         try:
             before = self.product(id)
             try:
-                note = cards.checked(before, routes.check_now(id, self.chat, self.service))
+                note = cards.checked(before, routes.the_check(id, self.chat, self.service).result())
             except AuthFailure as error:
                 note = error.detail
             except Exception as error:
@@ -498,6 +500,7 @@ def webhook(request: Request, update: dict = Body(), auth=Depends(get_runtime)):
                         bot.chat = answering.chat
                         bot.finish_check(id, shown)
                 try:
+                    routes.cut_out(service)
                     routes.catch_up(service, *routes.product_ids(service, answering.chat, id))
                 except Exception as error:  # Removed meanwhile, for example. The next run does it.
                     print(f'What a check left out was not read ({type(error).__name__}).', flush=True)

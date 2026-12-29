@@ -4,6 +4,7 @@ Serves the built pages and only the API calls those pages use. Everything privat
 environment variables. Anything not listed in ALLOWED answers 404, including the sample and
 local-only pages, the API that hands out tokens, and the generated API documentation.
 """
+import asyncio
 import base64
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -25,9 +26,9 @@ from .auth.config import AuthSettings
 from .browser.config import BrowserSettings
 from .database.config import DatabaseSettings
 from .database.safety import Target, assert_permissions, hosted_database
-from .database.session import build_engine
+from .database.session import build_engine, build_session_factory, session_scope
 from .main import create_app
-from .tracker import audience, sharing, telegram
+from .tracker import audience, sharing, showcase, telegram
 from .tracker.checker import Checker
 from .tracker.providers import http_client, load_keys
 
@@ -77,6 +78,8 @@ LARGEST_BODY = 16 * 1024
 LARGEST_UPDATE = 256 * 1024  # Telegram repeats a refused message for hours, so even its longest must fit.
 LARGEST_CUTOUT = 360 * 1024  # A picture of 260 KB, written as text
 RUN_AT_MOST_EVERY = 600  # Seconds
+SAME_FOR = 120  # Seconds. How long an answer is kept for the same request.
+SAME_AT_MOST = 1000  # Answers, so that nobody can fill the memory with them.
 VISIT_EVERY = 600  # Seconds. Render puts a free site to sleep after 15 minutes without a visit.
 INDIA = timezone(timedelta(hours=5, minutes=30))
 ASLEEP = range(3, 6)  # From 3 to 6 in the morning in India
@@ -94,6 +97,7 @@ class FrontDoor:
     """
     def __init__(self, app, page_headers, at_the_end=lambda: None, nothing=None):
         self.app, self.page_headers, self.first, self.told, self.at_the_end, self.nothing = app, page_headers, None, set(), at_the_end, nothing
+        self.answers = {}  # See once()
 
     def note(self, visitor):
         """Says it without any address. Two different visitors prove that they are told apart."""
@@ -169,7 +173,38 @@ class FrontDoor:
             given = True
             return {'type': 'http.request', 'body': body, 'more_body': False}
 
-        await self.app(scope, receive_body, send_safely)
+        proof = headers.get(b'x-csrf-token')
+        if not proof:  # Telegram and GitHub have none. They say themselves when something comes again.
+            return await self.app(scope, receive_body, send_safely)
+        same = hashlib.sha256(repr((scope['method'], scope['path'], proof, headers.get(b'cookie'), body)).encode()).digest()
+        await self.once(same, scope, receive_body, send_safely)
+
+    async def once(self, same, scope, receive, send):
+        """When a connection breaks before the answer, browsers such as Chrome send the request again by themselves. The page has
+        a new proof for every change, so the same request with the same proof is that same change. It is not done twice: it waits
+        for the first answer and gets it too."""
+        while (earlier := self.answers.get(same)) is not None:
+            if messages := await asyncio.shield(earlier):
+                for message in messages:
+                    await send(message)
+                return
+        if len(self.answers) >= SAME_AT_MOST:
+            return await self.app(scope, receive, send)
+        loop, messages = asyncio.get_running_loop(), []
+        answer = self.answers[same] = loop.create_future()
+
+        async def send_and_keep(message):
+            messages.append(message)
+            if message['type'] == 'http.response.body' and not message.get('more_body', False):
+                answer.set_result(messages)
+                loop.call_later(SAME_FOR, self.answers.pop, same, None)
+            await send(message)
+        try:
+            await self.app(scope, receive, send_and_keep)
+        finally:
+            if not answer.done():  # It ended without an answer, so the next one is done anew.
+                del self.answers[same]
+                answer.set_result(None)
 
 
 def visitor_address(value):
@@ -254,7 +289,10 @@ class Runs:
         except Exception as error:
             print(f'The run stopped early ({type(error).__name__}).', flush=True)
             last = {'status': 'failed'}
-        self.also()
+        try:
+            self.also()
+        except Exception as error:  # The prices are saved already.
+            print(f'The work after the run failed ({type(error).__name__}).', flush=True)
         with self.lock:
             self.last = last
 
@@ -397,8 +435,12 @@ def create(environ=None, pages=PAGES):
     counting = application.state.audience = audience.Audience()
     def save_visits():
         counting.save(engine)
+    def after_a_run():  # The database is awake now. Later it would have to wake up for these.
+        save_visits()
+        with session_scope(build_session_factory(engine())) as session:
+            showcase.remember(application.state, sharing.showcased(session))
     runs = application.state.runs = Runs(engine, environ.get('TRACKER_RUNS') == 'on',
-                                         application.state.browser_settings, save_visits)
+                                         application.state.browser_settings, after_a_run)
     if environ.get('STAY_AWAKE') == 'on' and origin.startswith('https://'):
         StayAwake(origin).start()
     if environ.get('TELEGRAM_BOT') in ('on', 'off') and environ.get('TELEGRAM_BOT_TOKEN') and origin.startswith('https://'):

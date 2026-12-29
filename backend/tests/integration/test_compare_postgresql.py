@@ -1,4 +1,5 @@
 """One product at Amazon and Flipkart: finding, joining, checking, alerts, buying and leaving."""
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
 
@@ -9,6 +10,7 @@ from backend.app.database.base import utc_now
 from backend.app.tracker import limits, shops, showcase
 from backend.app.tracker.checker import Checker
 from backend.app.tracker.models import TrackerItem, TrackerShare, TrackerUsage, TrackerWatch
+from backend.app.tracker.providers import CheckFailed
 from backend.tests.integration.test_telegram_bot_postgresql import chat, connect, items, world_run  # noqa: F401
 from backend.tests.integration.test_tracker_postgresql import ASIN, KEYS, OTHER, PIN, world  # noqa: F401
 
@@ -260,8 +262,8 @@ def test_the_chat_knows_both_shops(chat):  # noqa: F811
     assert chat.world.call('GET', '/bought').json()[0]['asin'] == ASIN
 
 
-def at_once(monkeypatch):
-    """Both shops have decided before either of them saves."""
+def by_two(world, monkeypatch):  # noqa: F811
+    """A run reads one shop and somebody else the other, and both have decided before either of them saves."""
     together, person = Barrier(2, timeout=20), Checker._person
 
     def decide(self, *given):
@@ -269,31 +271,91 @@ def at_once(monkeypatch):
         together.wait()
         return decided
 
-    monkeypatch.setattr(Checker, '_person', decide)
+    with monkeypatch.context() as patched, ThreadPoolExecutor(2) as pool:
+        patched.setattr(Checker, '_person', decide)
+        ids = [world.scalar(select(TrackerItem.id).where(TrackerItem.asin == asin)) for asin in (ASIN, PINK)]
+        found = list(pool.map(lambda id: world.checker().check(id, scheduled=True), ids))
+    assert not [one for one, in found if isinstance(one, CheckFailed)], found
+    world.checker().deliver()
 
 
-@pytest.mark.parametrize('target,amazon,flipkart,most', [(None, 900, 900, 1), (None, 900, 850, 2), ('950', 900, 900, 1), ('950', 900, 850, 2)])
-def test_both_shops_dropping_at_the_same_moment_is_told_once(world, monkeypatch, target, amazon, flipkart, most):  # noqa: F811
+@pytest.mark.parametrize('two,target,amazon,flipkart,most', [
+    (two, target, 900, flipkart, 1 if flipkart == 900 or not two else 2) for two in (False, True) for target in (None, '950') for flipkart in (900, 850)])
+def test_both_shops_dropping_at_the_same_moment_is_told_once(world, monkeypatch, two, target, amazon, flipkart, most):  # noqa: F811
     world.link()
     start(world, amazon=1000, flipkart=1000, target=target)
     world.run()  # Before this, Bright Data has never read the second one.
-    at_once(monkeypatch)
     world.internet.prices |= {ASIN: amazon, AT_FLIPKART: flipkart}
-    assert world.run()['checked'] == 2
+    by_two(world, monkeypatch) if two else world.run()
     told = [text for _, text in world.internet.messages]
     assert 1 <= len(told) <= most
     assert any(f'Price: ₹{min(amazon, flipkart)}.00' in text for text in told)
     assert world.run()['checked'] == 2 and len(world.internet.messages) == len(told)
 
 
+@pytest.mark.parametrize('two', [False, True])
 @pytest.mark.parametrize('amazon,flipkart,sent_from', [(900, 850, ASIN), (850, 900, PINK)])
-def test_a_cheaper_shop_that_does_not_count_here_hides_nothing_at_the_same_moment(world, monkeypatch, amazon, flipkart, sent_from):  # noqa: F811
+def test_a_cheaper_shop_that_does_not_count_here_hides_nothing_at_the_same_moment(world, monkeypatch, two, amazon, flipkart, sent_from):  # noqa: F811
     world.link()
     start(world, amazon=1000, flipkart=1000, target='950', pin=PIN)
-    at_once(monkeypatch)
     world.internet.prices |= {ASIN: amazon, AT_FLIPKART: flipkart}
     world.internet.delivered, world.internet.pin_price = sent_from == PINK, 900 if sent_from == ASIN else 990
-    assert world.run()['checked'] == 2
+    by_two(world, monkeypatch) if two else world.run()
     (_, text), = world.internet.messages
     assert shops.url(sent_from) in text and 'Price: ₹900.00' in text and f'Confirmed for PIN {PIN}' in text
     assert world.run()['checked'] == 2 and len(world.internet.messages) == 1
+
+
+def test_one_rising_while_the_other_falls_is_no_drop(world):  # noqa: F811
+    world.link()
+    start(world, amazon=1000, flipkart=1200)
+    world.run()
+    world.internet.prices |= {ASIN: 1300, AT_FLIPKART: 1100}
+    assert world.run()['checked'] == 2 and world.internet.messages == []  # It could be had for 1000 until now.
+    world.internet.prices |= {ASIN: 1050, AT_FLIPKART: 1250}
+    assert world.run()['checked'] == 2
+    (_, text), = world.internet.messages
+    assert text.startswith('Price dropped') and 'Price: ₹1,050.00' in text and 'On Flipkart: ₹1,250.00' in text
+
+
+def test_a_target_reached_at_one_shop_while_the_other_rises_is_told_at_once(world):  # noqa: F811
+    world.link()
+    start(world, amazon=1000, flipkart=1200, target='1100')
+    world.run()
+    world.internet.messages.clear()
+    world.internet.prices |= {ASIN: 1300, AT_FLIPKART: 1050}  # Told before at 1000, so 1050 at the other one is no news.
+    assert world.run()['checked'] == 2 and world.internet.messages == []
+    world.internet.prices |= {ASIN: 1300, AT_FLIPKART: 1150}
+    assert world.run()['checked'] == 2 and world.internet.messages == []
+    world.internet.prices |= {ASIN: 1090, AT_FLIPKART: 1400}
+    assert world.run()['checked'] == 2
+    (_, text), = world.internet.messages
+    assert shops.url(ASIN) in text and 'Price: ₹1,090.00' in text and 'On Flipkart: ₹1,400.00' in text
+
+
+def test_a_shop_whose_turn_is_near_comes_along(world):  # noqa: F811
+    start(world, amazon=1000, flipkart=1000)
+    world.add(1, product=OTHER)
+    world.run()
+
+    def turns(**hours):  # From now, for each product
+        with world.databases.application.begin() as c:
+            for asin, hour in zip((ASIN, PINK, OTHER), hours.values()):
+                c.execute(update(TrackerItem).where(TrackerItem.asin == asin).values(next_check_at=utc_now() + timedelta(hours=hour)))
+        return world.checker().run()['due']
+    assert turns(amazon=-1, flipkart=1, somebody_else=1) == 2
+    assert turns(amazon=2, flipkart=-1, somebody_else=9) == 2
+    assert turns(amazon=-1, flipkart=5, somebody_else=9) == 1  # Not that near.
+    assert turns(amazon=1, flipkart=1, somebody_else=-1) == 1
+
+
+def test_one_shop_that_cannot_be_read_does_not_hold_up_the_other(world):  # noqa: F811
+    world.link()
+    start(world, amazon=1000, flipkart=1000, target='950')
+    world.run()
+    world.internet.prices |= {ASIN: 900}
+    world.internet.flipkart_more = {'currency': 'USD'}  # No price that can be trusted.
+    found = world.run()
+    assert (found['checked'], found['failed']) == (1, 1)
+    (_, text), = world.internet.messages
+    assert 'Price: ₹900.00' in text and 'On Flipkart: ₹1,000.00' in text

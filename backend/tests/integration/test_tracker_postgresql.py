@@ -5,14 +5,14 @@ from datetime import UTC, datetime, timedelta
 import json
 import re
 import secrets
-from threading import Barrier
+from threading import Barrier, Event
 from time import sleep
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 import httpx2
 import pytest
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.orm import Session
 
 from backend.app import hosted
@@ -22,7 +22,7 @@ from backend.app.database import migrations as m
 from backend.app.database.base import utc_now
 from backend.app.database.models import AccountStatus, User
 from backend.app.main import create_app
-from backend.app.tracker import compare_routes, limits, providers, routes, showcase
+from backend.app.tracker import compare_routes, limits, providers, routes, sharing, showcase
 from backend.app.tracker.checker import CATCHING_UP, NEVER, Checker
 from backend.app.tracker.models import (
     TrackerAlert, TrackerChoices, TrackerDetail, TrackerEmail, TrackerFact, TrackerItem, TrackerPrice, TrackerPurchase, TrackerTelegram, TrackerUsage, TrackerWatch,
@@ -176,7 +176,7 @@ def world(databases, monkeypatch):
             c.execute(User.__table__.insert().values(id=user, email=f'fictional-tracker-{user.hex}@example.com'))
             c.execute(PasswordCredential.__table__.insert().values(user_id=user, password_hash=hash_password('Fictional tracker password 42!')))
             c.execute(AuthSession.__table__.insert().values(id=uuid4(), user_id=user, token_digest=token_digest(token),
-                                                            created_at=now, expires_at=now + timedelta(hours=1)))
+                                                            created_at=now, expires_at=now + timedelta(days=30)))
     internet = Internet()
     app = create_app(database_settings=databases.app_target.settings)
     try:
@@ -239,6 +239,27 @@ def test_a_target_is_confirmed_at_the_pin_before_the_alert(world):
     world.internet.price, world.internet.pin_price = 950, 980
     world.run()
     assert '₹980.00' in world.internet.messages[0][1] and f'Confirmed for PIN {PIN}' in world.internet.messages[0][1]
+
+
+def test_a_price_at_a_pin_code_is_told_once_while_only_the_general_one_falls(world):
+    internet, looks = world.internet, lambda: world.internet.count('api.clair.im') + world.internet.count('api.amazonscraperapi.com')
+    world.add(target='1000', pin=PIN); world.link()
+
+    def told(price, there, **options):
+        vars(internet).update({'price': price, 'pin_price': there, 'stock': 'In stock', 'clair_works': True, 'asa_works': True} | options)
+        count, before = len(internet.messages), looks()
+        world.run()
+        return [re.search('^Price: (.+)$', text, re.M)[1] for _, text in internet.messages[count:]], looks() - before
+    assert told(980, 900) == (['₹900.00'], 1)
+    assert told(950, 900) == ([], 1)  # Looked at, because the general price fell. Theirs did not.
+    assert told(950, 900) == told(960, 850) == ([], 0)
+    assert told(940, 890) == (['₹890.00'], 1)
+    assert told(930, 890, clair_works=False, asa_works=False) == ([], 2)  # Nobody could look, and 930 is no better than what they know.
+    assert told(930, 880) == (['₹880.00'], 1)  # So the next check did.
+    assert told(870, 800, clair_works=False, asa_works=False) == (['₹870.00'], 2)
+    assert 'Not confirmed for PIN' in internet.messages[-1][1]
+    assert told(870, 860, stock='Currently unavailable') == ([], 0)
+    assert told(870, 860) == (['₹860.00'], 1)  # It was sold out, so the same price is news again.
 
 
 def test_pin_checks_move_from_clair_to_asa_and_then_to_an_honest_message(world, monkeypatch):
@@ -305,7 +326,7 @@ def test_a_second_request_is_only_for_somebody_who_waits_and_has_a_limit(world, 
     mine = world.add().json()['id']
     allowed = []
 
-    def slow(client, key, asin, again=None):
+    def slow(client, key, asin, *, fuller, again=None):
         allowed.append(again and again())
         raise providers.CheckFailed('Bright Data took too long')
     monkeypatch.setattr(providers, 'brightdata', slow)
@@ -401,6 +422,38 @@ def test_check_now_history_and_daily_limit(world):
     before = world.internet.count('api.brightdata.com')
     assert world.call('POST', f'/products/{watch}/check').status_code == 429
     assert world.internet.count('api.brightdata.com') == before
+
+
+def test_who_asks_again_during_a_check_gets_the_answer_of_that_check(world, monkeypatch):
+    """A page that is opened again, or that lost its connection, does not know that the first check still goes on."""
+    watch, going_on, finish, read = world.add().json()['id'], Event(), Event(), Checker.check
+
+    def slowly(self, *ids, **more):
+        going_on.set()
+        assert finish.wait(5)
+        return read(self, *ids, **more)
+    monkeypatch.setattr(Checker, 'check', slowly)
+    rest = []
+    monkeypatch.setattr(routes, 'cut_out', lambda tracker: rest.append(1))
+
+    def together():
+        going_on.clear(); finish.clear()
+        with ThreadPoolExecutor(3) as pool:
+            asked = [pool.submit(world.call, 'POST', f'/products/{watch}/check')]
+            assert going_on.wait(5)
+            asked += [pool.submit(world.call, 'POST', f'/products/{watch}/check') for _ in range(2)]
+            assert world.call('POST', f'/products/{watch}/check', 1).status_code == 404  # Nobody else learns that it goes on.
+            sleep(.3); finish.set()
+            return [(answer.status_code, answer.json()) for answer in (one.result() for one in asked)]
+
+    def counted(name):
+        return world.scalar(select(TrackerUsage.used).where(TrackerUsage.name == f'check-now:{name}:{utc_now():%Y-%m-%d}'))
+    first = together()
+    assert first == [first[0]] * 3 and first[0][0] == 200 and first[0][1]['price'] == '1000.00'
+    assert (world.internet.count('api.brightdata.com'), counted('all'), counted(world.users[0]), routes.GOING_ON, rest) == (1, 1, None, {}, [1])
+    world.internet.bright_works = False
+    failed = together()
+    assert failed == [failed[0]] * 3 and failed[0][0] == 502 and (counted('all'), counted(world.users[0]), routes.GOING_ON) == (2, 0, {})
 
 
 def test_the_first_price_of_a_new_product_is_free_once(world, monkeypatch):
@@ -540,6 +593,20 @@ def test_the_site_follows_the_demo_products_itself(world, monkeypatch):
     assert [p['product']['price'] for p in demo().json()] == ['900.00']
 
 
+def test_after_a_run_the_demo_is_new_without_asking_the_database_again(world, monkeypatch):
+    prices = lambda: [p['product']['price'] for p in world.client.get('/api/tracker/demo').json()]  # noqa: E731
+    monkeypatch.setattr(showcase, 'PRODUCTS', ('B0TESTDDD1',))
+    world.run()
+    assert prices() == ['1000.00']
+    world.internet.price = 900
+    world.run()
+    assert prices() == ['1000.00']
+    with Session(world.databases.application) as session:  # What the site does after every run.
+        showcase.remember(world.client.app.state, sharing.showcased(session))
+    monkeypatch.setattr(sharing, 'showcased', None)  # Asking again would fail from here on.
+    assert prices() == ['900.00']
+
+
 def test_a_closed_account_frees_its_places(world, monkeypatch):
     monkeypatch.setattr(limits, 'PRODUCTS_IN_TOTAL', 1)
     world.add(0)
@@ -624,11 +691,20 @@ def test_the_fuller_reply_helps_when_the_everyday_one_has_no_price(world, monkey
     assert world.run()['checked'] == 1 and world.internet.fuller_asked == asked + 1
     assert world.call('GET', '/products').json()['items'][0]['price'] == '890.00' and world.internet.count('api.scrape.do') == 0
     assert any('890' in message for message in map(str, world.internet.messages))  # A real reading, so it may tell people.
-    world.internet.fuller = {'final_price': None}
-    assert world.run()['failed'] == 1  # Neither has one.
+    # For the next days only that one is asked. It costs the same as the everyday one, so its own limit does not count it.
     monkeypatch.setattr(limits, 'FULLER_PER_DAY', 0)
-    asked = world.internet.fuller_asked
-    assert world.run()['failed'] == 1 and world.internet.fuller_asked == asked
+    internet, bright = world.internet, lambda: (world.internet.count('api.brightdata.com'), world.internet.fuller_asked)
+    before = bright()
+    assert world.run()['checked'] == 1 and bright() == (before[0] + 1, before[1] + 1)
+    internet.fuller, before = {'final_price': None}, bright()
+    assert world.run()['failed'] == 1 and bright() == (before[0] + 1, before[1] + 1)  # Neither has one.
+    # Then the everyday one gets another chance.
+    with world.databases.application.begin() as c:
+        then = f'{datetime.now(UTC) - timedelta(days=limits.FULLER_EVERY_DAYS):%Y-%m-%d}'
+        c.execute(update(TrackerDetail).values(data=TrackerDetail.data.op('||')(func.jsonb_build_object('unclear', then))))
+    internet.more, before = {}, bright()
+    assert world.run()['checked'] == 1 and bright() == (before[0] + 1, before[1])
+    assert world.run()['checked'] == 1 and bright() == (before[0] + 2, before[1])
 
 
 def test_an_everyday_reply_without_a_price_is_asked_again_in_full(world, monkeypatch):
@@ -641,15 +717,15 @@ def test_an_everyday_reply_without_a_price_is_asked_again_in_full(world, monkeyp
     (_, text), = internet.messages
     assert '₹940.00' in text and f'Confirmed for PIN {PIN}' in text  # Still asked about, as before every alert.
     assert world.scalar(select(TrackerUsage.used).where(TrackerUsage.name == f'brightdata:{providers.month()}')) == bright()[0]
-    # When the fuller one fails too, nothing changes but the failure count, and it is one request more and no loop.
+    # When the fuller one fails too, nothing changes but the failure count, and there is no second request.
     internet.fuller_works, internet.price, before = False, 900, bright()
-    assert world.run()['failed'] == 1 and bright() == (before[0] + 3, before[1] + 1) and len(internet.messages) == 1
+    assert world.run()['failed'] == 1 and bright() == (before[0] + 2, before[1] + 1) and len(internet.messages) == 1
     item = next(one for one in world.call('GET', '/products').json()['items'] if one['asin'] == ASIN)
     assert (item['price'], item['failed_checks']) == ('940.00', 1)
-    # The limit of the day counts these too.
-    internet.fuller_works, before = True, bright()
-    monkeypatch.setattr(limits, 'FULLER_PER_DAY', bright()[1])
-    assert world.run()['failed'] == 1 and bright() == (before[0] + 2, before[1])
+    # The limit of the day counts the first time, when the everyday one was asked as well.
+    internet.fuller_works, internet.unclear, before = True, {OTHER}, bright()
+    monkeypatch.setattr(limits, 'FULLER_PER_DAY', 0)
+    assert world.run()['failed'] == 1 and bright() == (before[0] + 2, before[1] + 1)
 
 
 def test_only_a_reply_without_a_price_is_asked_again(world):
@@ -858,6 +934,22 @@ def test_first_looks_have_their_own_share_and_leave_the_pin_checks_alone(quick, 
     assert spare == (450, 120)
 
 
+def test_the_next_run_makes_up_for_one_failed_check_only(quick):
+    wait = lambda: quick.scalar(select(TrackerItem.next_check_at)) - datetime.now(UTC)  # noqa: E731
+    quick.add(); quick.run(); quick.run()
+    assert timedelta(hours=5) < wait() < timedelta(hours=6)
+    quick.internet.bright_works = False
+    assert quick.run()['failed'] == 1 and timedelta(0) < wait() < timedelta(hours=1)  # The runs come every hour.
+    assert quick.run()['failed'] == 1 and wait() > timedelta(hours=5)
+    older(quick, limits.BACKUP_AFTER_HOURS + 1)
+    assert quick.run()['checked'] == 1 and wait() > timedelta(hours=5)
+    assert quick.run()['failed'] == 1 and wait() > timedelta(hours=5)  # Still down, so asking twice each time would only cost more.
+    quick.internet.bright_works = True
+    quick.run()
+    quick.internet.bright_works = False
+    assert quick.run()['failed'] == 1 and wait() < timedelta(hours=1)
+
+
 def test_the_backup_steps_in_after_two_missed_checks_and_stops_at_its_limit(quick, monkeypatch):
     quick.add(); quick.add(product=FLIPKART); quick.run()
     quick.internet.bright_works = False
@@ -916,7 +1008,7 @@ def test_everything_down_changes_nothing_but_the_failure_count(quick):
 def test_somebody_who_waits_gets_the_backup_when_bright_data_is_slow(quick, monkeypatch):
     mine = quick.add().json(); quick.run()
 
-    def slow(client, key, asin, again=None):
+    def slow(client, key, asin, *, fuller, again=None):
         assert again() is True
         raise providers.CheckFailed('Bright Data took too long')
     monkeypatch.setattr(providers, 'brightdata', slow)
@@ -1063,6 +1155,23 @@ def test_two_servers_starting_together_check_once_and_alert_once(world, monkeypa
         sleep(.01)
     assert sorted(s.last['status'] for s in servers) == ['busy', 'done']
     assert world.internet.count('api.brightdata.com') == 1 and len(world.internet.messages) == 1
+
+
+def test_a_database_that_slept_during_a_slow_answer_does_not_spoil_the_run(world, monkeypatch):
+    """It ends every connection that is open, and one of them holds the lock of the run."""
+    world.add(target='1500'); world.link()
+    normal = providers.brightdata
+
+    def slow(client, key, asin, **_):
+        with world.databases.application.begin() as other:
+            ended = other.scalars(text("SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND pid <> pg_backend_pid()")).all()
+        assert ended == [True]
+        return normal(client, key, asin)
+    monkeypatch.setattr(providers, 'brightdata', slow)
+    found = world.run()
+    assert (found['checked'], found['alerts_sent']) == (1, 1)
+    monkeypatch.setattr(providers, 'brightdata', normal)
+    assert world.run()['checked'] == 1  # Nothing holds the lock now.
 
 
 def test_two_runs_at_once_do_not_check_twice(world):

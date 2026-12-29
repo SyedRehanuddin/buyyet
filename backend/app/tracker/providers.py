@@ -2,8 +2,9 @@
 
 Which one is asked, in this order (see Checker.read and Checker.confirm):
   The first look at a new product, while somebody waits: Scrape.do (Amazon) or SerpApi (Flipkart), then Bright Data.
-  Every other check: Bright Data. For some products its everyday reply has no price, so the fuller one is asked.
-    When it has no answer: Scrape.do or SerpApi, and their price alone never starts an alert.
+  Every other check: Bright Data. For some products its everyday reply has no price, so for a few days only the fuller one is asked.
+    After a failed check the next run tries again. When the last price gets old: Scrape.do or SerpApi, and their price alone never
+    starts an alert.
   A PIN code before an alert: Scrape.do, then Clair, then Amazon Scraper API (ASA) for Amazon, SerpApi for Flipkart.
     With no alert due, but the price near the target, about once a day: only Scrape.do or SerpApi.
 Clair and ASA have credit that never comes back, so they are only used for alerts. Error messages never hold a key.
@@ -50,6 +51,10 @@ class Away(CheckFailed):
     """The service took no request at all, so nothing happened and the same one can be sent again later."""
 
 
+class Lost(CheckFailed):
+    """The service may have done what it was asked, and only its answer did not arrive."""
+
+
 class Refused(CheckFailed):
     """The service read the request and said no, so nothing happened. `answer` may hold private text: never log it."""
     def __init__(self, message, answer):
@@ -90,14 +95,13 @@ def request_json(service, client, method, url, **options):
         response = client.request(method, url, **options)
     except httpx2.HTTPError as error:
         # The original error can contain the address, and some addresses contain a key.
-        # After any other error the request may have arrived, and only its answer was lost.
         away = isinstance(error, (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout))
-        raise (Away if away else CheckFailed)(f'{service} could not be reached ({type(error).__name__})') from None
+        raise (Away if away else Lost)(f'{service} could not be reached ({type(error).__name__})') from None
     if response.status_code not in (200, 201, 202):
-        reason = {401: 'did not accept the key', 403: 'did not accept the key', 404: 'has no such product', 402: 'has no credit left',
+        reason = {401: 'did not accept the key', 403: 'refused access', 404: 'has no such product', 402: 'has no credit left',
                   429: 'has no credit left or is getting requests too fast'}.get(response.status_code)
         message = f'{service} {reason or f"answered with error {response.status_code}"}'
-        if response.status_code == 400:
+        if response.status_code in (400, 403):
             raise Refused(message, response.text[:500])
         raise (Away if response.status_code in (402, 429) or response.status_code >= 500 else CheckFailed)(message)
     try:
@@ -273,7 +277,8 @@ def scrapedo(client, key, asin, pin=None):
     # The page's own words, such as "Deliver to Kolkata 700001".
     if type(lines) is not list or not any(re.match(rf'Deliver(?:ing)? to\b.*(?<!\d){pin}(?!\d)', str(line)) for line in lines):
         raise CheckFailed('Scrape.do did not check the requested PIN code')
-    shown = body['technical_details'].get('ASIN') if type(body.get('technical_details')) is dict else None
+    table = details.table(body)
+    shown = table.get('ASIN') or table.get('ISBN-10')  # A book's code is its number.
     if shown != asin and (everybody or shown):
         raise CheckFailed('Scrape.do did not show that this is the right product')
     if body.get('buybox_condition') not in (None, 'NEW'):

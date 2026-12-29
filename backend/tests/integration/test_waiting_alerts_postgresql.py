@@ -1,5 +1,6 @@
 """Alerts that have to wait: for Telegram, for the morning, or for a second look at a PIN code."""
 from datetime import datetime, timedelta
+import json
 
 import httpx2
 import pytest
@@ -369,16 +370,37 @@ def test_nobodys_check_now_uses_up_the_tries_of_others(world):  # noqa: F811
     assert world.run()['alerts_sent'] == 1 and len(texts(world)) == 1
 
 
-def test_a_blocked_chat_is_given_up(world):  # noqa: F811
-    world.add(target='1000'); world.link()
+def refused(world, words):  # noqa: F811
+    """Telegram says no to every message for the first person's chat."""
     tries = []
 
-    def blocked(request):
-        if request.url.path.endswith('sendMessage'):
+    def telegram(request):
+        if request.url.path.endswith('sendMessage') and json.loads(request.content)['chat_id'] == 100:
             tries.append(1)
-            return httpx2.Response(403, json={'ok': False, 'description': 'Forbidden: bot was blocked by the user'})
+            return httpx2.Response(403, json={'ok': False, 'description': words})
         return world.internet(request)
-    world.http._transport = httpx2.MockTransport(blocked)
+    normal, world.http._transport = world.http._transport, httpx2.MockTransport(telegram)
+    return tries, normal
+
+
+@pytest.mark.parametrize('words', ['Forbidden: bot was blocked by the user', 'Forbidden: user is deactivated'])
+def test_somebody_who_stopped_the_bot_is_no_longer_connected(world, words):  # noqa: F811
+    for code in (ASIN, OTHER):
+        world.add(product=code, target='1000'); world.add(1, product=code, target='1000')
+    world.link(0); world.link(1)
+    tries, normal = refused(world, words)
+    result = world.run()
+    assert len(tries) == 1 and result['alerts_sent'] == 2  # The other person's chat has nothing to do with it.
+    assert [world.call('GET', '/products', who).json()['telegram_linked'] for who in (0, 1)] == [False, True]
+    world.http._transport = normal
+    world.link(0)  # They come back, and get what was still waiting.
+    later(world, 1)
+    assert world.run()['alerts_sent'] == 2 and world.internet.messages[-1][0] == 100
+
+
+def test_a_chat_that_telegram_refuses_for_no_clear_reason_is_given_up(world):  # noqa: F811
+    world.add(target='1000'); world.link()
+    tries, _ = refused(world, 'Forbidden')
     world.run()
     for _ in range(40):
         later(world, 1); world.checker().deliver()
@@ -429,6 +451,30 @@ def test_a_price_that_changed_while_the_alert_waited_is_not_told_as_it_was(world
     world.internet.price, world.internet.stock = 950, 'In stock'  # It is there again, and nobody was told the first time.
     world.run(); world.run()
     assert len(texts(world)) == 1
+
+
+@pytest.mark.parametrize('between, touched, told', [
+    (900, False, None),      # They were told 950 before, so 960 is no news.
+    (900, True, 960),        # After a change by the person, every price is news again.
+    (1100, False, 960)])     # It was above the target since that message.
+def test_a_waiting_alert_says_nothing_worse_than_the_one_before(world, between, touched, told):  # noqa: F811
+    watch = world.add(target='1000').json()['id']; world.link()
+    world.internet.price = 950
+    world.run()
+    assert len(texts(world)) == 1
+    world.internet.messages.clear()
+    for price in (between, 900):
+        world.internet.telegram_works, world.internet.price = False, price
+        later(world, 6); world.run()
+    if touched:
+        world.call('PATCH', f'/products/{watch}', json={'target': '1000'})
+    world.internet.telegram_works, world.internet.price = True, 960
+    later(world, 6); world.run()
+    assert [f'Price: ₹{told}.00' in text for text in texts(world)] == ([True] if told else [])
+    world.internet.messages.clear()
+    world.internet.price = 940
+    world.run(); world.run()
+    assert len(texts(world)) == 1  # Better than all they know.
 
 
 @pytest.mark.parametrize('target', ['1000', None])
@@ -621,7 +667,7 @@ def test_a_run_stops_asking_when_the_email_service_is_away(mailbox):
     mailbox.answer = 500
     mailbox.tries.clear()
     result = mailbox.run()
-    assert len(mailbox.tries) == 3 and (result['emails_sent'], result['emails_waiting']) == (0, 5)
+    assert [r.method for r in mailbox.tries] == ['GET', 'POST', 'POST', 'POST'] and (result['emails_sent'], result['emails_waiting']) == (0, 5)
     assert result['alerts_sent'] == 5  # Telegram does not wait for email.
     mailbox.answer = None
     result = mailbox.run()
@@ -683,6 +729,25 @@ def test_an_email_that_arrived_without_an_answer_is_not_sent_twice(mailbox):
     assert len(mailbox.post.mails) == 1 and waiting(mailbox.world) == 1
     assert mailbox.world.scalar(select(TrackerAlert.mailed_at)) is not None
     assert mailbox.run()['emails_waiting'] == 0
+
+
+def test_an_email_waits_while_brevo_cannot_be_asked_whether_it_has_it(mailbox):
+    mailbox.world.add(target='1000'); mailbox.turn_on()
+    normal = lost(mailbox)
+    mailbox.run()
+
+    def brevo(request):
+        if request.url.host == 'api.brevo.com':
+            raise httpx2.ReadTimeout('private')
+        return mailbox.post(request)
+    mailbox.world.http._transport = httpx2.MockTransport(brevo)
+    for _ in range(3):
+        later(mailbox.world, 2); mailbox.post.recent.clear()
+        assert mailbox.run()['emails_sent'] == 0
+    assert mailbox.world.scalar(select(TrackerAlert.mail_attempts)) == 1  # Nothing was tried again.
+    mailbox.world.http._transport = normal
+    mailbox.run()
+    assert len(mailbox.post.mails) == 1 and mailbox.world.scalar(select(TrackerAlert.mailed_at)) is not None
 
 
 def test_brevo_itself_refuses_a_second_one_soon_after(mailbox, monkeypatch):

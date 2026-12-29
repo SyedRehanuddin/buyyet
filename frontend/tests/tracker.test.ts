@@ -33,11 +33,30 @@ describe('tracker client', () => {
     expect(calls[1].init.headers).toMatchObject({ 'X-CSRF-Token': 'proof', 'Content-Type': 'application/json' });
     expect(calls[1].init.body).toBe('{"target":"4099"}');
   });
+  it('sends quick changes one after the other, and goes on after one that failed', async () => {
+    const waiting: ((answer: Response) => void)[] = [], sent: string[] = [];
+    const transport = ((path: string, init: RequestInit) => path.endsWith('/csrf') ? Promise.resolve(json({ csrf_token: 'proof' })) : new Promise<Response>(done => { sent.push(String(init.body)); waiting.push(done); })) as typeof fetch;
+    const { tracker } = createBrowserAuthClient({ transport, origin: () => 'https://localhost:5173' }), settled = () => new Promise(done => setTimeout(done, 5));
+    const first = tracker.change(id, { target: '4099' }), second = tracker.change(id, { target: '4100' }), third = tracker.change(id, { paused: true });
+    const failed = expect(second).rejects.toMatchObject({ message: 'No.' });
+    await settled(); expect(sent).toEqual(['{"target":"4099"}']);
+    waiting[0](json(row)); await first; await settled(); expect(sent).toHaveLength(2);
+    waiting[1](json({ detail: 'No.' }, 409)); await failed; await settled(); expect(sent[2]).toBe('{"paused":true}');
+    waiting[2](json({ ...row, paused: true })); expect((await third).paused).toBe(true);
+  });
   it('shows the message written by the server', async () => {
     const { tracker } = client(() => json({ detail: 'You’re already watching this product.' }, 409));
     await expect(tracker.add('B0GQTSHLLR', {})).rejects.toMatchObject({ kind: 'conflict', message: 'You’re already watching this product.' });
     await expect(client(() => json({ detail: [{ msg: 'internal' }] }, 422)).tracker.add('x', {})).rejects.toMatchObject({ kind: 'validation', message: 'Please check what you typed.' });
     await expect(client(() => json({}, 401)).tracker.list()).rejects.toMatchObject({ kind: 'session-expired' });
+  });
+  it('tells a connection that broke from an answer of the server', async () => {
+    const page = (status: number) => () => new Response('<html>Bad gateway</html>', { status }), kind = (name: string) => ({ kind: name });
+    // The check can go on behind these, so the page looks for its result instead of saying that it failed.
+    for (const status of [200, 502, 504]) await expect(client(page(status)).tracker.check(id)).rejects.toMatchObject(kind('uncertain'));
+    await expect(client(() => { throw new TypeError('Failed to fetch'); }).tracker.check(id)).rejects.toMatchObject(kind('uncertain'));
+    await expect(client(() => json({ detail: 'The price couldn’t be read.' }, 502)).tracker.check(id)).rejects.toMatchObject({ kind: 'unavailable', message: 'The price couldn’t be read.' });
+    for (const status of [200, 502]) await expect(client(page(status)).tracker.list()).rejects.toMatchObject(kind('unavailable'));
   });
   it('refuses unexpected answers, foreign links and plain http', async () => {
     await expect(client(() => json({ items: [{ ...row, price: 'cheap' }], capacity: 5, telegram_linked: false })).tracker.list()).rejects.toMatchObject({ kind: 'invalid-response' });

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
+import { AuthError } from '../lib/browser-auth';
 import { checksOf, codesOf, shopOf, type Line, type Point, type Product } from '../lib/tracker';
 import { ago, answer, atPin, inr, lift, onlyAtPin, outdated, plain, readAmount, shortName } from './answer';
 import { Buy } from './Bought';
@@ -55,14 +56,15 @@ function Remove({ product }: { product: Product }) {
   async function go() { try { await remove(product.id); window.location.hash = base; } catch (failure) { setError(message(failure)); } }
   return <div className="remove">{sure ? <><p>Stop watching the {shortName(product)}?</p><div className="actions"><button className="button" onClick={() => void go()}>Yes, stop</button><button className="button button-line" autoFocus onClick={() => setSure(false)}>Keep it</button></div></> : <button className="text-button" onClick={() => setSure(true)}>Stop watching this product</button>}{error && <Notice tone="error">{error}</Notice>}</div>;
 }
-/** Products whose first check was started from this page, so that coming back does not start another, and when that one was done. */
-const started = new Map<string, string | null>();
+/** Products whose first price was asked for from this page, so that coming back does not ask again. null while it goes on, then the
+ *  time of that price, or nothing when none came. */
+const started = new Map<string, string | null>(), rest = (time: number) => new Promise(done => window.setTimeout(done, time));
 function Open({ product: saved }: { product: Product }) {
   const { demo, sample, base, change, check, history, lines: read, reload } = useStore();
   const [draft, setDraft] = useState<number | null>(null), [undo, setUndo] = useState<{ value: number | null } | null>(null), [points, setPoints] = useState<Point[] | null>(null), [lines, setLines] = useState<Line[]>([]);
   const [error, setError] = useState(''), [graphError, setGraphError] = useState(''), [checking, setChecking] = useState(false), [moved, setMoved] = useState(false), [status, setStatus] = useState('');
   const more = useDetails(saved);
-  const timer = useRef(0), latest = useRef(0), own = useRef<HTMLElement>(null);
+  const timer = useRef(0), latest = useRef(0), looks = useRef(0), waits = useRef<number[]>([]), newest = useRef<Product | null>(saved), own = useRef<HTMLElement>(null);
   // Their PIN code is asked again for a new target, so what was said about the old one no longer counts.
   const product = draft === null ? saved : { ...saved, target: draft, pin_price: null, pin_refused: false }, now = answer(product), pinned = now.tone === 'buy' && onlyAtPin(product) ? product.pin_price!.asin : null, paired = saved.shops.length > 0, places = codesOf(saved).map(shopOf).join(' and ');
   useEffect(() => {
@@ -73,7 +75,8 @@ function Open({ product: saved }: { product: Product }) {
     // A new check adds a point, so the graph is read again. The demo's history never changes.
   }, [history, read, saved.id, paired, checksOf(saved)]);
   const pending = useRef<(() => void) | null>(null);
-  useEffect(() => () => { window.clearTimeout(timer.current); pending.current?.(); }, []);
+  useEffect(() => { newest.current = saved; });
+  useEffect(() => () => { window.clearTimeout(timer.current); pending.current?.(); newest.current = null; }, []);
   /** The handle moves at once. It is saved when it has rested for a moment, or when the page is left. */
   function aim(value: number | null, before: number | null = saved.target) {
     const turn = ++latest.current;
@@ -89,25 +92,48 @@ function Open({ product: saved }: { product: Product }) {
     timer.current = window.setTimeout(() => void save(), 700);
   }
   function back() { const value = undo!.value; setUndo(null); aim(value, value); }
+  /** The check is over for the page. An answer to it that still comes says nothing more. */
+  const end = () => { looks.current++; waits.current.forEach(id => window.clearTimeout(id)); setChecking(false); };
+  const tell = (next: Product) => { end(); setStatus(next.price !== null && next.available ? `Checked. It is ${inr(next.price)}${atShop(next)}.` : `Checked. It is sold out${paired ? ' at both shops' : ''}.`); };
   async function look() {
-    setChecking(true); setError(''); setStatus(unread ? 'Getting its photo, name and price. This usually takes a few seconds.' : `Checking the price on ${places}. This can take a minute.`);
-    const longer = window.setTimeout(() => { if (unread) setStatus(`${places} needs longer than usual. This can take a minute.`); }, 12_000);
-    const slow = window.setTimeout(() => setStatus('The shop is slow to answer. This can take a few more minutes. You can leave this page, and the price is saved when it comes.'), 60_000);
-    try { const next = await check(saved.id); if (unread) started.set(saved.id, next.checked_at); setStatus(next.price !== null && next.available ? `Checked. It is ${inr(next.price)}${atShop(next)}.` : `Checked. It is sold out${paired ? ' at both shops' : ''}.`); }
-    catch (failure) { setStatus(''); setError(message(failure)); }
-    finally { window.clearTimeout(longer); window.clearTimeout(slow); setChecking(false); }
+    const before = saved.checked_at, turn = ++looks.current, over = () => turn !== looks.current;
+    if (before === null) started.set(saved.id, null);
+    setChecking(true); setError(''); setUndo(null); setStatus(unread ? 'Getting its photo, name and price. This usually takes a few seconds.' : `Checking the price on ${places}. This can take a minute.`);
+    waits.current = [window.setTimeout(() => { if (unread) setStatus(`${places} needs longer than usual. This can take a minute.`); }, 12_000),
+      window.setTimeout(() => setStatus('The shop is slow to answer. This can take a few more minutes. You can leave this page, and the price is saved when it comes.'), 60_000)];
+    for (let left = 3; ; left--) {
+      try { const next = await check(saved.id); if (!over()) tell(next); return; }
+      catch (failure) {
+        if (over()) return;
+        if (!left || !(failure instanceof AuthError) || failure.kind !== 'uncertain') {
+          if (before === null) started.set(saved.id, '');
+          end(); setStatus(''); setError(message(failure)); return;
+        }
+        // Only the connection broke, so the price can be there already. If it is not, asking again waits for the check that goes on.
+        await rest(2000);
+        reload();
+        await rest(1500);
+        if (over() || !newest.current) return;
+        if (newest.current.checked_at !== before) { tell(newest.current); return; }
+      }
+    }
   }
   // A product nobody has checked yet gets its first price straight away, not at the next round.
   const unread = !demo && saved.checked_at === null && saved.failed_checks === 0;
   useEffect(() => {
     if (!unread || started.has(saved.id)) return;
-    started.set(saved.id, null);
     void look();
     // Only the arrival on an unread product matters here.
   }, [unread, saved.id]);
+  // It is shown as soon as the list has it, because the answer to the check can get lost on the way.
+  useEffect(() => {
+    if (saved.checked_at === null || started.get(saved.id) !== null) return;
+    started.set(saved.id, saved.checked_at);
+    tell(saved);
+  }, [saved.checked_at, saved.id]);
   // The prices of other versions and sellers come up to a minute after that first check, and its photo without the background after a few.
-  // The page asks for them, and stops when they do not come.
-  const coming = started.has(saved.id) && (saved.checked_at !== null && saved.checked_at === started.get(saved.id) || saved.image_url !== null && saved.cutout === null);
+  // The page asks for all of them, and stops when they do not come.
+  const coming = started.has(saved.id) && (started.get(saved.id) === null || saved.checked_at !== null && saved.checked_at === started.get(saved.id) || saved.image_url !== null && saved.cutout === null);
   useEffect(() => {
     if (!coming) return;
     let left = 100;

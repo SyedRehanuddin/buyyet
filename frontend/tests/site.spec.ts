@@ -638,6 +638,48 @@ test('member: Add a product at the top leads to the form', async ({ page, baseUR
   await page.getByRole('button', { name: 'Add a product' }).click();
   await expect(page.locator('.add input').first()).toBeFocused();
 });
+test('member: a page nobody touches lets the free database sleep, and is fresh again at the first touch', async ({ page, baseURL }) => {
+  await page.clock.install();
+  const state = await account(page, baseURL!), item = state.items[0] as { price: string }, asked: string[] = [];
+  await page.goto(secure + '/#/products');
+  await expect(page.locator('.strip')).toHaveCount(3);
+  await page.mouse.move(300, 300);
+  page.on('request', request => { const path = new URL(request.url()).pathname; if (path.startsWith('/api/')) asked.push(path); });
+  await page.clock.runFor('05:01');
+  await expect.poll(() => asked.includes('/api/tracker/products') && asked.includes('/api/auth/me')).toBe(true);
+  await page.clock.runFor('06:00');
+  await page.waitForTimeout(300);
+  asked.length = 0;
+  await page.clock.runFor('35:00');
+  await page.waitForTimeout(300);
+  expect(asked).toEqual([]);
+  item.price = '3999.00';
+  await page.mouse.move(320, 310);
+  await expect(page.locator('.strip').first()).toContainText('₹3,999');
+});
+test('member: a list that was on its way does not bring back what was just changed', async ({ page, baseURL }) => {
+  const state = await account(page, baseURL!);
+  await page.goto(secure + '/#/products');
+  await expect(page.locator('.strip')).toHaveCount(3);
+  let late = 0, go = () => {};
+  const held = new Promise<void>(done => { go = done; });
+  // The next list is made now, and arrives only after the change.
+  await page.route('**/api/tracker/products', async route => {
+    if (route.request().method() !== 'GET' || late++) return route.fallback();
+    const old = [...state.items];
+    await held; await route.fulfill({ json: { items: old, capacity: 5, telegram_linked: false, email_alerts: false, email_ready: true } });
+  });
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect.poll(() => late).toBe(1);
+  await page.goto(secure + '/#/products/' + ids[0]);
+  await page.getByRole('button', { name: 'Stop watching this product' }).click();
+  await page.getByRole('button', { name: 'Yes, stop' }).click();
+  await expect(page.locator('.strip')).toHaveCount(2);
+  go();
+  await expect.poll(() => late).toBeGreaterThan(1);
+  await page.waitForTimeout(300);
+  await expect(page.locator('.strip')).toHaveCount(2);
+});
 test('member: a sleeping server is asked again without a click', async ({ page, baseURL }) => {
   await page.clock.install();
   await account(page, baseURL!);
@@ -685,6 +727,56 @@ test('a slow first check says so, and the page waits for its answer', async ({ p
   await page.clock.fastForward(240_000);
   finish();
   await expect(page.getByRole('alert')).toHaveText('It came after five minutes.');
+});
+test('the first price is shown as soon as it is there, even when the answer to the check gets lost', async ({ page, baseURL }) => {
+  await page.clock.install();
+  const state = await account(page, baseURL!), status = page.locator('.one-status');
+  let asked = 0, late = async () => {};
+  await page.route('**/check', route => { if (!asked++) late = () => route.fulfill({ json: { ...state.items[2], price: '1277.00' } }); });  // No answer for now.
+  await page.goto(secure + '/#/products/' + ids[2]);
+  await expect(status).toHaveText('Getting its photo, name and price. This usually takes a few seconds.');
+  await expect(page.getByRole('button', { name: 'Checking…' })).toBeDisabled();
+  Object.assign(state.items[2], { checked_at: '2026-12-23T16:00:00Z', name: 'Running shoes', price: '1277.00', available: true });
+  await page.clock.fastForward(6_500);
+  await expect(status).toHaveText('Checked. It is ₹1,277.');
+  await expect(page.locator('h1')).toHaveText('Running shoes');
+  await expect(page.getByRole('button', { name: 'Check now' })).toBeEnabled();
+  await page.clock.fastForward(61_000);
+  await expect(status).toHaveText('Checked. It is ₹1,277.');
+  expect(asked).toBe(1);
+  // The lost answer comes after all, during the next check. It does not end that one.
+  await page.getByRole('button', { name: 'Check now' }).click();
+  await expect(status).toHaveText('Checking the price on Amazon. This can take a minute.');
+  await late();
+  await page.waitForTimeout(500);
+  await expect(status).toHaveText('Checking the price on Amazon. This can take a minute.');
+  await expect(page.getByRole('button', { name: 'Checking…' })).toBeDisabled();
+});
+test('a connection that breaks during a check is no error, and nothing is asked twice when the price is there', async ({ page, baseURL }) => {
+  await page.clock.install();
+  const state = await account(page, baseURL!), status = page.locator('.one-status'), found = { checked_at: '2026-12-23T16:00:00Z', name: 'Running shoes', price: '1277.00', available: true }, again = page.getByRole('button', { name: 'Check now' });
+  let asked = 0, breaks = 1;
+  await page.route('**/check', route => { asked++; return asked <= breaks ? route.abort('connectionreset') : route.fulfill({ json: Object.assign(state.items[2], found) }); });
+  const pause = async () => { for (const time of [2_000, 1_500]) { await page.waitForTimeout(200); await page.clock.fastForward(time); } };
+  await page.goto(secure + '/#/products/' + ids[2]);
+  await expect.poll(() => asked).toBe(1);
+  Object.assign(state.items[2], found);
+  await pause();
+  await expect(status).toHaveText('Checked. It is ₹1,277.');
+  expect(asked).toBe(1);
+  // The same for later checks. This time the price is not there yet, so it is asked again, and waits for the check that goes on.
+  breaks = 3; found.checked_at = '2026-12-23T17:00:00Z'; found.price = '1199.00';
+  await again.click();
+  for (const tries of [2, 3]) { await expect.poll(() => asked).toBe(tries); await expect(status).toContainText('Checking the price on Amazon.'); await expect(page.getByRole('alert')).toHaveCount(0); await pause(); }
+  await expect(status).toHaveText('Checked. It is ₹1,199.');
+  expect(asked).toBe(4);
+  // Without any connection it gives up in the end.
+  breaks = 99;
+  await again.click();
+  for (const tries of [5, 6, 7, 8]) { await expect.poll(() => asked).toBe(tries); await pause(); }
+  await expect(page.getByRole('alert')).toContainText('No answer came back');
+  await expect(again).toBeEnabled();
+  expect(asked).toBe(8);
 });
 test('a page that breaks still leads on', async ({ page, baseURL }) => {
   await account(page, baseURL!);

@@ -5,8 +5,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from .cards import answer, at_shop, inr, short_name
-from .insight import INDIA
+from .cards import answer, at_shop, date as day, inr, short_name
 from .shops import shop
 
 FONTS = Path(__file__).parent / 'fonts'
@@ -67,11 +66,6 @@ def plain_name(name):
 def nice_step(span):
     size = 10 ** floor(log10(span))
     return next(n * size for n in (1, 2, 2.5, 5, 10) if n * size >= span)
-
-
-def day(at):
-    at = at.astimezone(INDIA)
-    return f'{at.day} {at:%b}'
 
 
 def draw(product, points, shops=()):

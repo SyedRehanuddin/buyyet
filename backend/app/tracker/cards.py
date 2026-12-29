@@ -3,6 +3,7 @@
 A button's data is `verb:product[:value]` and at most 64 bytes. A `+` in front asks for the answer in
 a new message, so an alert stays in the chat as it was sent.
 """
+from datetime import timedelta
 from decimal import ROUND_FLOOR, Decimal, InvalidOperation
 from html import escape
 import re
@@ -36,23 +37,24 @@ def inr(value):
     return '₹' + (head + ',' if head else '') + tail + ('' if part == '00' else '.' + part)
 
 
+def date(at, month='%b'):
+    """A day needs its year after ten months, before the same one comes round again."""
+    at = at.astimezone(INDIA)
+    return f'{at.day} {at:{month}}' + (f' {at.year}' if utc_now() - at > timedelta(days=300) else '')
+
+
 def moment(at):
-    at = at.astimezone(INDIA)
-    return f'{at.day} {at:%b}, {at.hour % 12 or 12}:{at:%M} {"AM" if at.hour < 12 else "PM"}'
-
-
-def date(at):
-    at = at.astimezone(INDIA)
-    return f'{at.day} {at:%b}'
+    here = at.astimezone(INDIA)
+    return f'{date(at)}, {here.hour % 12 or 12}:{here:%M} {"AM" if here.hour < 12 else "PM"}'
 
 
 def short_name(name, asin):
-    """Amazon names carry the whole specification. Keep the part people say out loud, like the website."""
+    """Amazon names carry the whole specification. Keep the part people say out loud, exactly as the website does (answer.ts)."""
     if not name:
         return f'{shop(asin)} product {asin}'
     first = re.split(r'\s*[|(,;]|\s[-–—:]\s|\swith\s', name, flags=re.I)[0].strip() or name
-    short = first if len(first) <= 44 else re.sub(r'\s+\S*$', '', first[:45])
-    short = re.sub(r'(?:\s+(?:in|for|and|of|the|by|to|from|&|-))+$', '', short, flags=re.I)
+    short = first if len(first) <= 56 else re.sub(r'\s+\S*$', '', first[:57])
+    short = re.sub(r'(?:\s+(?:in|for|and|of|the|by|to|from|with|&|-))+$', '', short, flags=re.I)
     # Two colours of one product have the same first words. The colour stands in brackets at the end.
     kind = re.search(r'\(([A-Z][a-z]+(?: [A-Z][a-z]+){0,2})\)$', name.strip())
     return f'{short}, {kind[1]}' if kind and len(kind[1]) <= 20 and kind[1] not in short else short
@@ -473,7 +475,7 @@ def bought(p):
 
 
 def day(at):
-    return f'{at.astimezone(INDIA):%d %B}'.lstrip('0')
+    return date(at, '%B')
 
 
 def on_the_day(b):

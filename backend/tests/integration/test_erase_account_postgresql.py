@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import delete, func, select, text
 
-from backend.app.auth.models import AuthRateLimit
+from backend.app.auth.models import AuthRateLimit, AuthSession
 from backend.app.auth.recovery_models import AccountEmailProof, RecoveryChallenge
 from backend.app.database.base import utc_now
 from backend.app.database.models import (
@@ -111,7 +111,7 @@ def test_a_message_on_its_way_is_finished_first_and_none_follows(box, by):  # no
 
     class Slow(type(box.post)):
         def __call__(self, request):
-            if request.url.host == by:
+            if request.url.host == by and request.method == 'POST':
                 started.set(); assert go.wait(20)
             return real(self, request)
     box.post.__class__ = Slow
@@ -216,17 +216,29 @@ def test_a_failure_in_the_middle_changes_nothing(box, monkeypatch):  # noqa: F81
 
 def test_old_counters_are_forgotten_and_current_ones_kept(box):  # noqa: F811
     world, today = box.world, utc_now()
-    old, new = f'{today - timedelta(days=5):%Y-%m-%d}', f'{today:%Y-%m-%d}'
-    for name in (f'check-now:x:{old}', f'check-now:x:{new}', 'clair:all', 'brightdata:2020-01'):
+    old, new, month = f'{today - timedelta(days=5):%Y-%m-%d}', f'{today:%Y-%m-%d}', f'{today:%Y-%m}'
+    for name in (f'check-now:x:{old}', f'check-now:x:{new}', 'clair:all', 'visits:2020-01-01:home', 'made-up:2020-01', f'made-up:{month}'):
         box.change(TrackerUsage.__table__.insert().values(name=name, used=1))
     for digest, started in (('a' * 64, today - timedelta(days=5)), ('b' * 64, today)):
         box.change(AuthRateLimit.__table__.insert().values(key_digest=digest, window_started_at=started, attempts=1))
     box.run()
-    kept = [f'check-now:x:{new}', 'clair:all', 'brightdata:2020-01']
-    assert world.scalar(select(func.count()).select_from(TrackerUsage).where(TrackerUsage.name.in_(kept))) == 3
-    assert world.scalar(select(TrackerUsage.used).where(TrackerUsage.name == f'check-now:x:{old}')) is None
+    kept = [f'check-now:x:{new}', 'clair:all', 'visits:2020-01-01:home', f'made-up:{month}']
+    assert world.scalar(select(func.count()).select_from(TrackerUsage).where(TrackerUsage.name.in_(kept))) == 4
+    assert world.scalar(select(func.count()).select_from(TrackerUsage).where(TrackerUsage.name.in_([f'check-now:x:{old}', 'made-up:2020-01']))) == 0
     assert world.scalar(select(AuthRateLimit.attempts).where(AuthRateLimit.key_digest == 'a' * 64)) is None
     assert world.scalar(select(AuthRateLimit.attempts).where(AuthRateLimit.key_digest == 'b' * 64)) == 1
+
+
+def test_sign_ins_are_forgotten_two_days_after_they_ended(box):  # noqa: F811
+    world, now, day = box.world, utc_now(), timedelta(days=1)
+    for digest, started, ends, revoked in (('1', 9, 3, None), ('2', 9, 1, None), ('3', 9, -1, None), ('4', 9, -1, 3), ('5', 9, -1, 1), ('6', 9, 3, 1)):
+        box.change(AuthSession.__table__.insert().values(user_id=world.users[0], token_digest=digest * 64, created_at=now - started * day,
+                                                         expires_at=now - ends * day, revoked_at=now - revoked * day if revoked else None))
+    box.run()
+    with world.databases.application.connect() as c:
+        left = c.scalars(select(AuthSession.token_digest).where(AuthSession.user_id == world.users[0])).all()
+    assert {digest[0] for digest in left if len(set(digest)) == 1} == {'2', '3', '5'}
+    assert world.call('GET', '/products').status_code == 200  # Their own sign-in is still there.
 
 
 def test_records_that_cannot_be_deleted_stop_it_before_anything_is_lost(box, monkeypatch):  # noqa: F811

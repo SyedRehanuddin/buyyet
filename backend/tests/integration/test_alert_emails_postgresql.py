@@ -29,13 +29,20 @@ WITH_MAIL = KEYS | {'BREVO_API_KEY': 'b', 'MAIL_FROM': 'site@example.com'}
 class Post(Internet):
     def __init__(self):
         super().__init__()
-        self.mails, self.mail_works, self.recent = [], True, set()
+        self.mails, self.mail_works, self.recent, self.stopped = [], True, set(), []
 
     def __call__(self, request):
         if request.url.host != 'api.brevo.com':
             return super().__call__(request)
         if not self.mail_works:
             return httpx2.Response(500, json={})
+        if request.url.path.endswith('/blockedContacts'):
+            start = int(request.url.params['offset'])
+            return httpx2.Response(200, json={'contacts': self.stopped[start:start + 100], 'count': len(self.stopped)})
+        if request.method == 'DELETE':
+            left = [row for row in self.stopped if row['email'] != request.url.path.rpartition('/')[2]]
+            found, self.stopped = len(left) < len(self.stopped), left
+            return httpx2.Response(204 if found else 404)
         if request.method == 'GET':  # What it has taken, by the tags of those emails.
             return httpx2.Response(200, json={'events': [{'event': 'requests', 'tag': tag} for sent in self.mails for tag in sent.get('tags', ())]})
         sent = json.loads(request.content)
@@ -117,6 +124,8 @@ def test_an_email_alone_is_enough_and_says_what_telegram_says(box):
     assert sent['subject'] == 'Buy it: Test product, ₹1,000' and sent['to'] == [{'email': box.address()}]
     for words in ('Price: <b>₹1,000</b>', 'Exactly at your target of ₹1,000', f'href="https://www.amazon.in/dp/{ASIN}"', '/#/products/'):
         assert words in sent['htmlContent']
+    assert sent['textContent'].startswith(f'Buy it.\nTest product\nPrice: ₹1,000\nExactly at your target of ₹1,000\n')
+    assert f'Open on Amazon (https://www.amazon.in/dp/{ASIN})' in sent['textContent'] and '<' not in sent['textContent']
     saved = next(u for u in box.world.call('GET', '/updates').json() if u['kind'] == 'alert')
     assert (saved['text'], saved['status'], saved['by']) == ('At or below your target price', 'sent', ['email']) and saved['product_id']
     assert box.run()['emails_sent'] == 0
@@ -236,9 +245,58 @@ def test_words_from_amazon_cannot_become_part_of_the_page(box):
     box.world.add(target='1000'); box.turn_on()
     box.world.run()
     item = TrackerItem(asin=ASIN, name='<img src=x onerror=1>\r\nBcc: a@b.c', image_url='https://evil.example/a.jpg')
-    subject, content = emails.alert(f'Back in stock\nx\nPrice: ₹150,000.00\nhttps://www.amazon.in/dp/{ASIN}', None, item, None, '<b>Shop</b>', SITE, 'code')
+    subject, content, _ = emails.alert(f'Back in stock\nx\nPrice: ₹150,000.00\nhttps://www.amazon.in/dp/{ASIN}', None, item, None, '<b>Shop</b>', SITE, 'code')
     assert '\n' not in subject and '\r' not in subject and '₹1,50,000' in subject
     assert '<img' not in content and '<b>Shop' not in content and 'evil.example' not in content
+
+
+def stop(box, who=0, sender='site@12770295.brevosend.com'):
+    """They press Unsubscribe in their mail app. Only Brevo hears about it, and it goes on taking emails for them."""
+    box.post.stopped.append({'email': box.address(who), 'senderEmail': sender, 'reason': {'code': 'unsubscribedViaEmail'}})
+
+
+@pytest.mark.parametrize('sender', ['site@12770295.brevosend.com', 'site@example.com', None])
+def test_unsubscribe_in_a_mail_app_turns_the_emails_off_here_too(box, sender):
+    box.world.add(target='1000'); box.world.link(); box.turn_on()
+    box.world.add(1, target='1000'); box.turn_on(1)
+    stop(box, sender=sender)
+    result = box.run()
+    assert (result['alerts_sent'], result['emails_sent'], result['emails_waiting']) == (1, 1, 0)
+    assert box.post.mails[0]['to'] == [{'email': box.address(1)}] and not box.is_on() and box.is_on(1)
+    # They want them again. The address was confirmed before, so no link is needed.
+    assert box.world.call('POST', '/email').json() == {'on': True, 'asked': False} and box.post.stopped == [] and box.is_on()
+    box.post.price = 900
+    assert box.run()['emails_sent'] == 2
+
+
+def test_what_was_stopped_for_another_project_or_long_ago(box):
+    box.world.add(target='1000'); box.turn_on()
+    stop(box, sender='desk@example.com')
+    assert box.run()['emails_sent'] == 1 and box.is_on()
+    box.post.stopped = [{'email': f'{n}@example.com', 'senderEmail': None} for n in range(250)] + box.post.stopped
+    stop(box)
+    box.post.price = 900
+    assert box.run()['emails_sent'] == 0 and not box.is_on()
+
+
+def test_emails_go_out_although_the_stopped_addresses_cannot_be_read(box):
+    box.world.add(target='1000'); box.turn_on()
+    normal = box.world.http._transport
+
+    def brevo(request):
+        return httpx2.Response(403, json={}) if 'blockedContacts' in request.url.path else box.post(request)
+    box.world.http._transport = httpx2.MockTransport(brevo)
+    assert box.run()['emails_sent'] == 1 and any(line == 'Stopped addresses not read: Brevo refused access.' for line in box.world.lines)
+    box.world.call('DELETE', '/email')
+    assert box.world.call('POST', '/email').json()['on']
+    box.world.http._transport = normal
+
+
+def test_an_address_that_nobody_confirmed_stays_stopped(box):
+    stop(box)
+    answer = box.world.call('POST', '/email')
+    assert answer.status_code == 409 and 'Connect Telegram instead' in answer.json()['detail']
+    assert box.post.mails == [] and len(box.post.stopped) == 1
 
 
 class OwnBrevo(BaseHTTPRequestHandler):

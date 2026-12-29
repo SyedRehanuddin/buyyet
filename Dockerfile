@@ -15,5 +15,6 @@ COPY --from=pages /site/frontend/dist frontend/dist
 RUN useradd --system site
 USER site
 # The database certificate is checked against the system's list of trusted authorities.
-ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PGSSLROOTCERT=/etc/ssl/certs/ca-certificates.crt AUTH_SESSION_SECONDS=86400
-CMD ["sh", "-c", "exec uvicorn --factory backend.app.hosted:create --host 0.0.0.0 --port ${PORT:-10000} --no-proxy-headers --no-access-log --limit-concurrency 60"]
+# A sign-in lasts 30 days. The privacy page says so.
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PGSSLROOTCERT=/etc/ssl/certs/ca-certificates.crt AUTH_SESSION_SECONDS=2592000
+CMD ["sh", "-c", "exec uvicorn --factory backend.app.hosted:create --host 0.0.0.0 --port ${PORT:-10000} --no-proxy-headers --no-access-log --limit-concurrency 250"]

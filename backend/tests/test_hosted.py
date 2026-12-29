@@ -133,6 +133,73 @@ def seen_by_app(headers):
     return seen['client'] and seen['client'][0], seen['scheme']
 
 
+class Changes:
+    """An app behind the front door that counts what it does. It answers when `finish` is set."""
+    def __init__(self):
+        import asyncio
+        self.done, self.breaks, self.finish = 0, 0, asyncio.Event()
+        self.door = hosted.FrontDoor(self, [(b'x-page', b'1')])
+
+    async def __call__(self, scope, receive, send):
+        self.done += 1
+        number, body = self.done, (await receive())['body']
+        await self.finish.wait()
+        if number <= self.breaks:
+            raise RuntimeError
+        await send({'type': 'http.response.start', 'status': 201, 'headers': [(b'set-cookie', b'n=%d' % number)]})
+        await send({'type': 'http.response.body', 'body': b'%d:' % number, 'more_body': True})
+        await send({'type': 'http.response.body', 'body': body})
+
+    async def ask(self, proof='one', body=b'{}', cookie='a=b', method='POST', path='/api/tracker/products'):
+        said = []
+
+        async def receive():
+            return {'type': 'http.request', 'body': body}
+
+        async def send(message):
+            said.append(message)
+        await self.door({'type': 'http', 'method': method, 'path': path, 'scheme': 'http', 'client': None,
+                         'headers': [(b'cookie', cookie.encode()), *([(b'x-csrf-token', proof.encode())] if proof else [])]}, receive, send)
+        assert said[0]['status'] == 201 and (b'x-page', b'1') in said[0]['headers']
+        return dict(said[0]['headers'])[b'set-cookie'], b''.join(part['body'] for part in said[1:])
+
+
+def test_a_request_that_the_browser_sends_again_is_done_once(monkeypatch):
+    import asyncio
+
+    async def scenario():
+        app = Changes()
+        both = asyncio.gather(app.ask(), app.ask())
+        await asyncio.sleep(.01)
+        assert app.done == 1  # The second waits for the first.
+        app.finish.set()
+        assert await both == [(b'n=1', b'1:{}')] * 2 and await app.ask() == (b'n=1', b'1:{}') and app.done == 1
+        # Anything else is another change, even with the same words.
+        others = [{'proof': 'two'}, {'body': b'[]'}, {'cookie': 'a=c'}, {'method': 'DELETE', 'path': '/api/tracker/email'}, {'path': '/api/tracker/telegram/link'}]
+        assert [(await app.ask(**other))[0] for other in others] == [b'n=%d' % number for number in range(2, 7)]
+        assert [(await app.ask(proof=None))[0] for _ in range(2)] == [b'n=7', b'n=8']  # Telegram, for example.
+        monkeypatch.setattr(hosted, 'SAME_AT_MOST', len(app.door.answers))
+        assert [(await app.ask(proof='full'))[0] for _ in range(2)] == [b'n=9', b'n=10'] and await app.ask() == (b'n=1', b'1:{}')
+    asyncio.run(scenario())
+
+
+def test_a_change_that_broke_is_done_again_and_answers_are_forgotten(monkeypatch):
+    import asyncio
+    monkeypatch.setattr(hosted, 'SAME_FOR', .05)
+
+    async def scenario():
+        app = Changes()
+        app.breaks = 1
+        three = asyncio.gather(app.ask(), app.ask(), app.ask(), return_exceptions=True)
+        await asyncio.sleep(.01)
+        app.finish.set()
+        first, second, third = await three
+        assert isinstance(first, RuntimeError) and second == third == (b'n=2', b'2:{}') and app.done == 2
+        await asyncio.sleep(.1)
+        assert app.door.answers == {} and (await app.ask())[0] == b'n=3'
+    asyncio.run(scenario())
+
+
 def test_visitor_address_cannot_be_chosen_with_forwarded_for():
     assert seen_by_app([('x-forwarded-for', '1.2.3.4')]) == (None, 'http')  # Not Render's own address, which everybody shares.
     assert seen_by_app([('x-forwarded-for', '1.2.3.4'), ('cf-connecting-ip', '203.0.113.7'), ('x-forwarded-proto', 'https')]) == ('203.0.113.7', 'https')
@@ -167,6 +234,17 @@ def test_runs_are_off_until_switched_on_and_never_overlap(pages, monkeypatch):
         import time; time.sleep(.01)
     assert runs.last == {'status': 'done', 'due': 1, 'checked': 1}
     assert runs.start()['status'] == 'done' and len(ran) == 1  # Asked again too soon.
+
+
+def test_a_run_counts_as_done_when_only_the_work_after_it_fails(monkeypatch, capsys):
+    monkeypatch.setattr(hosted, 'Checker', lambda *_, **__: type('Fake', (), {'run': lambda self: {'due': 1, 'checked': 1}})())
+    def broken():
+        raise RuntimeError('a secret detail')
+    runs = hosted.Runs(lambda: None, True, also=broken)
+    runs.start()
+    assert wait_for(lambda: runs.last['status'] == 'done') and runs.last['checked'] == 1
+    said = capsys.readouterr().out
+    assert 'The work after the run failed (RuntimeError).' in said and 'secret' not in said
 
 
 def test_without_keys_the_pages_open_and_accounts_do_not(pages):

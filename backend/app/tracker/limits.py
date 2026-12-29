@@ -7,7 +7,7 @@ from math import ceil
 from sqlalchemy import delete, func, update
 from sqlalchemy.dialects.postgresql import insert
 
-from ..auth.models import UNKNOWN_PEER, AuthRateLimit
+from ..auth.models import UNKNOWN_PEER, AuthRateLimit, AuthSession
 from ..database.base import utc_now
 from .models import TrackerUsage
 
@@ -21,7 +21,7 @@ CHECK_NOW_PER_DAY = 5
 GIVEN_BACK_PER_DAY = 3  # So many lookups that brought no price are not counted. More are, so that nobody can go on for ever.
 COMPARE_PER_DAY = 10       # Products to look up as the second shop of one that is followed
 FULLER_EVERY_DAYS = 3      # One scheduled check in three days asks for the fuller reply instead. Same price, one credit.
-FULLER_PER_DAY = 25        # Enough for every product, and for a few whose everyday reply is not clear. This is all both can waste.
+FULLER_PER_DAY = 25        # Enough for every product, and for a few whose everyday reply turns out to have no price. This is all both can waste.
 
 # Bright Data gives 5,000 free credits a month and does NOT stop at zero, so we stop early.
 BRIGHTDATA_PER_MONTH = 4500
@@ -109,11 +109,12 @@ def take_visitor(session, name, peer, limit):
 
 
 def forget(session):
-    """Daily counters and sign-in limits that ended long ago. They can still point at a person who has left."""
+    """Counters of days and months, sign-in limits and sign-ins that ended long ago. They can still point at a person who has left."""
     before = utc_now() - timedelta(days=2)
-    session.execute(delete(TrackerUsage).where(TrackerUsage.name.regexp_match(r':\d{4}-\d\d-\d\d$'),
-                                               func.right(TrackerUsage.name, 10) < f'{before:%Y-%m-%d}'))
+    for shape, first in ((r':\d{4}-\d\d-\d\d$', f'{before:%Y-%m-%d}'), (r':\d{4}-\d\d$', f'{before:%Y-%m}')):
+        session.execute(delete(TrackerUsage).where(TrackerUsage.name.regexp_match(shape), func.right(TrackerUsage.name, len(first)) < first))
     session.execute(delete(AuthRateLimit).where(AuthRateLimit.window_started_at < before))
+    session.execute(delete(AuthSession).where(func.least(AuthSession.expires_at, AuthSession.revoked_at) < before))
 
 
 def give_back(session, name):

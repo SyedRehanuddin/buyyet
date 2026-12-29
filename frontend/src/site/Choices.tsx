@@ -19,17 +19,17 @@ const hours = Array.from({ length: 24 }, (_, hour) => hour);
 export function Choices() {
   const { tracker } = useAuth(), { list } = useStore();
   const [mine, setMine] = useState<AlertChoices | null>(null), [note, setNote] = useState<{ text: string; bad: boolean } | null>(null), [round, setRound] = useState(0);
-  const newest = useRef(0);
+  const newest = useRef(0), known = useRef<AlertChoices | null>(null);
   useEffect(() => {
     const controller = new AbortController();
-    tracker.choices(controller.signal).then(next => { setMine(next); setNote(null); }).catch((failure: unknown) => { if (!controller.signal.aborted) setNote({ text: message(failure), bad: true }); });
+    tracker.choices(controller.signal).then(next => { known.current = next; setMine(next); setNote(null); }).catch((failure: unknown) => { if (!controller.signal.aborted) setNote({ text: message(failure), bad: true }); });
     return () => controller.abort();
   }, [tracker, round]);
   async function save(change: Partial<AlertChoices>) {
-    const before = mine, turn = ++newest.current; // Shown at once. Only the newest answer counts when several are on their way.
+    const turn = ++newest.current; // Shown at once. Only the newest answer counts when several are on their way.
     setMine(old => old && { ...old, ...change }); setNote(null);
-    try { const saved = await tracker.choose(change); if (turn === newest.current) { setMine(saved); setNote({ text: 'Saved.', bad: false }); } }
-    catch (failure) { if (turn === newest.current) { setMine(before); setNote({ text: message(failure), bad: true }); } }
+    try { known.current = await tracker.choose(change); if (turn === newest.current) { setMine(known.current); setNote({ text: 'Saved.', bad: false }); } }
+    catch (failure) { if (turn === newest.current) { setMine(known.current); setNote({ text: message(failure), bad: true }); } }
   }
   const told = note?.bad ? <Notice tone="error">{note.text}</Notice> : <p className="small" role="status">{note?.text}</p>;
   if (!mine) return note ? <>{told}<button className="button button-line" onClick={() => setRound(n => n + 1)}>Try again</button></> : <p role="status">Loading…</p>;

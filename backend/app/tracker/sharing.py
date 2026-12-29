@@ -90,15 +90,17 @@ def shared(code: str, tracker: Service = Depends(service)):
 @router.get('/demo', response_model=list[Shared])
 def demo(tracker: Service = Depends(service)):
     """What the site itself saved for the demo products, for anyone. Empty until the first check."""
-    return showcase.answer(tracker.state, lambda: _demo(tracker))
+    def look():
+        with tracker.scope() as session:
+            return showcased(session)
+    return showcase.answer(tracker.state, look)
 
 
-def _demo(tracker):
-    with tracker.scope() as session:
-        items = {item.asin: item for item in session.scalars(select(TrackerItem).where(
-            TrackerItem.asin.in_(showcase.codes()), TrackerItem.checked_at.is_not(None)))}
-        return [read(session, [items[code] for code in (asin, showcase.ALSO_AT.get(asin)) if code in items])
-                for asin in showcase.PRODUCTS if asin in items]
+def showcased(session):
+    items = {item.asin: item for item in session.scalars(select(TrackerItem).where(
+        TrackerItem.asin.in_(showcase.codes()), TrackerItem.checked_at.is_not(None)))}
+    return [read(session, [items[code] for code in (asin, showcase.ALSO_AT.get(asin)) if code in items])
+            for asin in showcase.PRODUCTS if asin in items]
 
 
 @router.post('/products/{watch_id}/share', response_model=ProductView)

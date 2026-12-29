@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw, ImageFilter  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'cutouts'))
 from check import numbers, refused  # noqa: E402
-from cut import cut, square, together  # noqa: E402
+from cut import cut, solid, square, together  # noqa: E402
 sys.path.pop(0)
 
 SIZE = (600, 600)
@@ -55,6 +55,20 @@ def test_a_small_part_only_the_second_model_found_is_added_and_a_large_one_is_no
     assert np.asarray(together(photo, shape(BOX), shape(BOX, CABLE)))[150, 300] > 200
     large = shape(BOX, (100, 100, 200, 200))
     assert np.asarray(together(photo, shape(BOX), large))[110, 110] == 0
+
+
+def test_a_smudge_beside_the_product_is_left_out():
+    smudge = (500, 100, 520, 160)
+    assert cut(PHOTO, Image.fromarray(np.maximum(np.asarray(shape(BOX)), draw('L', 0, 200, smudge)))).size == cut(PHOTO, shape(BOX)).size
+    # Whatever is joined to the product stays, however thin and winding, and so does a second part.
+    a = np.zeros((60, 60), np.float32)
+    a[5:20, 5:20] = a[40:44, 40:44] = 1
+    a[10, 20:50] = a[10:30, 50] = a[30, 25:50] = .3
+    faint = a.copy()
+    faint[50:55, 5:15] = .9
+    faint[0, 0] = .04  # Nobody sees that.
+    result = solid(faint)
+    assert result[0, 0] == faint[0, 0] and np.array_equal(result[1:], a[1:])
 
 
 @pytest.mark.parametrize('r', [1, 5, 6, 13])

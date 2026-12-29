@@ -142,13 +142,13 @@ def test_somebody_who_waits_gets_whichever_of_two_requests_is_first():
 def test_a_link_that_can_never_work_says_so():
     for answer, words in (({'asin': 'B004YAVF8I', 'title': 'Mouse', 'is_available': False}, 'Amazon opens a different product'),
                           ({'error': 'dead page', 'error_code': 'dead_page'}, 'no page for this link')):
-        with pytest.raises(WrongLink, match=words):
+        with pytest.raises(WrongLink, match=words) as error:
             providers.brightdata(client((200, [answer])), 'k', ASIN)
 
         class Checker:
             def check(self, item_id, limit):
-                providers.brightdata(client((200, [answer])), 'k', ASIN)
-        told = routes.look(Checker(), None)
+                return [error.value]
+        told, = routes.look(Checker(), None)
         assert told.status == 422 and words in told.detail and told.detail.endswith('.')
 
 
@@ -263,6 +263,25 @@ def test_a_price_for_everybody_needs_proof_of_the_product():
             providers.scrapedo(client((200, sent | {'technical_details': wrong})), 'k', ASIN)
     with pytest.raises(CheckFailed):  # Also for one PIN code, when it names another one.
         providers.scrapedo(client((200, SCRAPEDO | {'technical_details': {'ASIN': 'B004YAVF8I'}})), 'k', ASIN, PIN)
+    # Watches, clothes and more have a page with another table.
+    watch = {'technical_details': None, 'product_details': {'ASIN': ASIN, 'Colour': 'Silver', 'Packer': 'A shop, 1st Floor, Mumbai'}}
+    seen = providers.scrapedo(client((200, sent | watch)), 'k', ASIN)
+    assert seen.price == D('4014.00') and seen.details['specs'] == [['Colour', 'Silver']]
+    with pytest.raises(CheckFailed):
+        providers.scrapedo(client((200, sent | watch | {'product_details': {'ASIN': 'B004YAVF8I'}})), 'k', ASIN)
+    book = {'asin': '1847941834', 'brand': 'James Clear     \n   \t(Author) \n  Format: Paperback', 'technical_details': None,
+            'product_details': {'ISBN-10': '1847941834', 'Print length': '320 pages'}}
+    seen = providers.scrapedo(client((200, sent | book)), 'k', '1847941834')
+    assert seen.price == D('4014.00') and seen.details['brand'] == 'James Clear' and ['Print length', '320 pages'] in seen.details['specs']
+    with pytest.raises(CheckFailed):
+        providers.scrapedo(client((200, sent | book | {'asin': '1847943918'})), 'k', '1847943918')
+
+
+def test_a_specification_is_in_words():
+    given = {'Noise Control': 'active_noise_cancellation', 'Hardware': 'windows_8', 'System Requirements': 'system_requirements', 'Updates': 'unknown',
+             'Model': 'WH_1000', 'Name': 'name', 'Importer': 'A shop, 1st Floor, Mumbai'}
+    assert details.specs([{'type': name, 'value': value} for name, value in given.items()]) == [
+        ['Noise Control', 'Active noise cancellation'], ['Hardware', 'Windows 8'], ['Model', 'WH_1000']]
 
 
 def test_flipkart_for_everybody_is_not_about_one_place():
@@ -287,6 +306,9 @@ def test_what_flipkart_says_about_a_product_is_kept():
     assert details.about('word ' * 1000).endswith('word…') and len(details.about('word ' * 1000)) <= details.ABOUT + 1
     # Bright Data has no specifications for Flipkart, so the ones that are known stay.
     assert details.merge({'specs': [['Brand', 'Logitech']], 'about': text}, {'seller': 'S'}) == {'specs': [['Brand', 'Logitech']], 'about': text, 'seller': 'S'}
+    # Nor does it name the size of clothes. The code of a product always means the same one.
+    known = {'chosen': [['Colour', 'Blue'], ['Size', 'M']]}
+    assert details.merge(known, {'chosen': [['Colour', 'Blue']]}) == known and details.merge({'chosen': [['Colour', 'Blue']]}, known) == known
 
 
 def test_odd_extras_never_stop_a_quick_answer():

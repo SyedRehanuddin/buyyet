@@ -44,8 +44,20 @@ def test_two_histories_become_the_best_price_of_each_moment():
 
 def said(**given):
     base = {'was_available': True, 'old_price': D(100), 'here': D(100), 'there': D(100), 'alerted_price': None, 'target': None}
-    found = decide_between(**base | {name: D(value) if type(value) is int else value for name, value in given.items()})
+    known = base | {name: D(value) if type(value) is int else value for name, value in given.items()}
+    found = decide_between(**{'was_there': known['there']} | known)
     return found.reason, found.alerted_price
+
+
+def test_both_shops_read_together_are_compared_with_what_both_cost_before():
+    assert said(here=103, old_price=110, there=105, was_there=100)[0] is None  # It was 100 over there until now, so 103 is no drop.
+    assert said(here=95, old_price=110, there=105, was_there=100)[0] == 'Price dropped'
+    assert said(target=300, here=267, old_price=267, there=283, was_there=238)[0] == 'At or below your target price'
+    assert said(target=300, here=283, old_price=238, there=267, was_there=267)[0] is None  # The better one tells.
+    same = {'here': 90, 'there': 90, 'was_there': 100}
+    assert [said(**same, second=second)[0] for second in (False, True)] == ['Price dropped', None]  # The same at both is told once.
+    assert said(was_available=False, here=100, there=None, was_there=None)[0] == 'Back in stock'
+    assert said(was_available=False, here=100, there=None, was_there=120)[0] == 'Price dropped'  # Sold out there, back here for less.
 
 
 def test_only_a_better_price_than_both_is_news():

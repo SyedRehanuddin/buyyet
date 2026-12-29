@@ -209,6 +209,12 @@ def test_csrf_mac_expiry_purpose_and_session_binding():
     assert not valid_csrf(key, token, 'preauth', 'other', now=1000)
     assert not valid_csrf(b'L' * 32, token, 'preauth', 'nonce', now=1000)
     assert not valid_csrf(key, token + 'A', 'preauth', 'nonce', now=1000)
+    # Each one is different, because the same proof again means the same request again. No part of it can be left out or changed.
+    other, (*start, mark, mac) = sign_csrf(key, 'preauth', 'nonce', now=1000), token.split('.')
+    assert other != token and valid_csrf(key, other, 'preauth', 'nonce', now=1000)
+    for wrong in ('', 'x', '\u0967', other.split('.')[3]):
+        assert not valid_csrf(key, '.'.join([*start, wrong, mac]), 'preauth', 'nonce', now=1000)
+    assert not valid_csrf(key, '.'.join([*start, mac]), 'preauth', 'nonce', now=1000)
 
 
 @pytest.mark.parametrize('origin', ['http://localhost:5173', 'https://localhost:5173/',

@@ -2,6 +2,8 @@
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal as D
 from io import BytesIO
+import json
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -32,6 +34,14 @@ def test_amounts_are_written_the_indian_way():
     assert [cards.inr(D(v)) for v in ('5', '999', '1000', '4599.5', '150000', '12345678.90')] == [
         '₹5', '₹999', '₹1,000', '₹4,599.50', '₹1,50,000', '₹1,23,45,678.90']
     assert cards.moment(NOW) == '24 Dec, 5:35 AM'
+
+
+def test_a_date_has_its_year_before_the_same_day_comes_round_again(monkeypatch):
+    late = datetime(2026, 12, 31, 20, 0, tzinfo=UTC)  # In India the new year has begun.
+    monkeypatch.setattr(cards, 'utc_now', lambda: late + timedelta(days=3))
+    assert (cards.date(late), cards.day(late), cards.moment(late)) == ('1 Jan', '1 January', '1 Jan, 1:30 AM')
+    monkeypatch.setattr(cards, 'utc_now', lambda: late + timedelta(days=365))
+    assert (cards.date(late), cards.day(late), cards.moment(late)) == ('1 Jan 2027', '1 January 2027', '1 Jan 2027, 1:30 AM')
 
 
 @pytest.mark.parametrize('typed, read', [('3999', '3999'), ('₹3,999', '3999'), ('Rs. 1,49,999.50', '149999.50'), ('3999/-', '3999'),
@@ -169,6 +179,11 @@ def test_a_list_names_each_product_once_with_its_number():
     assert [(b['text'], b['style']) for b in card.buttons[0]] == [('1', 'success'), ('2', 'primary')]  # Green: buy it today.
     assert pressed(cards.products(items[:1], 5))[0] == 'Open it' and [len(row) for row in cards.products(items * 6, 20).buttons[:3]] == [5, 5, 2]
     assert cards.short_name('Buds (Pack of 2, Black)', 'B0TESTAAA1') == 'Buds'
+
+
+def test_messages_and_shared_pictures_call_a_product_what_the_website_calls_it():
+    same = json.loads((Path(__file__).resolve().parents[2] / 'frontend/tests/short-names.json').read_text(encoding='utf-8'))  # Also read by site.test.ts
+    assert [cards.short_name(name, 'B0TESTAAA1') for name, _ in same] == [short for _, short in same]
 
 
 def test_what_just_happened_is_said_first_and_leaves_no_gap():

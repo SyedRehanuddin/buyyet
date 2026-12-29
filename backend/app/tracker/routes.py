@@ -1,5 +1,6 @@
 """Signed-in API for tracked products, price history and Telegram linking."""
-from concurrent.futures import ThreadPoolExecutor
+import asyncio
+from concurrent.futures import Future
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -8,6 +9,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
+from fastapi.concurrency import run_in_threadpool
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, func, or_, select, text
@@ -27,6 +29,7 @@ router = APIRouter(prefix='/api/tracker', tags=['tracker'])
 HISTORY_LIMIT = 1500  # About a year at four checks a day. For each shop.
 ADD_LOCK = 8382745128
 UPDATES_LIMIT = 100
+GOING_ON = {}  # The checks that somebody waits for, by the product on their list. See the_check()
 
 
 class Body(BaseModel):
@@ -404,7 +407,7 @@ def new_item(session, asin, user_id):
 
 
 def cut_out(tracker):
-    """For a product that was known already. A new one gets a price check first, which starts this too."""
+    """Not before the answer: the page does not have to wait for GitHub."""
     with tracker.client() as client:
         cutouts.start(tracker.scope, client, tracker.keys())
 
@@ -529,24 +532,40 @@ def log(line):
     print(line, flush=True)
 
 
-def look(checker, item_id):
-    """Read a price for a person who is waiting. Returns what to tell them when it did not work."""
-    try:
-        checker.check(item_id, limit=limits.BRIGHTDATA_CHECK_NOW_UNTIL)
-    except LimitReached as error:
-        return AuthFailure(503, f'{error}.')
-    except WrongLink as error:
-        return AuthFailure(422, f'{error}.')
-    except CheckFailed:
-        return AuthFailure(502, 'The price couldn’t be read. Try again in a few minutes, or wait for the next automatic check.')
-    return None
+def look(checker, *item_ids):
+    """Read prices for a person who is waiting. Returns what to tell them about each that did not work."""
+    failed = [one for one in checker.check(*item_ids, limit=limits.BRIGHTDATA_CHECK_NOW_UNTIL) if isinstance(one, CheckFailed)]
+    return [AuthFailure(503, f'{error}.') if isinstance(error, LimitReached) else AuthFailure(422, f'{error}.') if isinstance(error, WrongLink)
+            else AuthFailure(502, 'The price couldn’t be read. Try again in a few minutes, or wait for the next automatic check.') for error in failed]
 
 
 @router.post('/products/{watch_id}/check', response_model=ProductView)
-def check_one(watch_id: UUID, later: BackgroundTasks, token: str = Depends(require_token), tracker: Service = Depends(service)):
-    checked = check_now(watch_id, token, tracker)
-    later.add_task(catch_up, tracker, *product_ids(tracker, token, watch_id))
+async def check_one(watch_id: UUID, later: BackgroundTasks, token: str = Depends(require_token), tracker: Service = Depends(service)):
+    check = await run_in_threadpool(the_check, watch_id, token, tracker)
+    if not check.done():  # Somebody else's request does it, and the rest too. However many wait here, they keep no threads from others.
+        return await asyncio.shield(asyncio.wrap_future(check))
+    checked = check.result()
+    ids = await run_in_threadpool(product_ids, tracker, token, watch_id)
+    later.add_task(cut_out, tracker)
+    later.add_task(catch_up, tracker, *ids)
     return checked
+
+
+def the_check(watch_id, token, tracker):
+    """Does it, or finds the one that goes on already, which is not done() then. A page that was opened again, or that lost its connection, asks again
+    during a check, and gets the answer of that one instead of paying for another."""
+    with tracker.scope() as session:
+        owned(session, tracker.user(session, token), watch_id)
+    mine = Future()
+    check = GOING_ON.setdefault(watch_id, mine)
+    if check is mine:
+        try:
+            mine.set_result(check_now(watch_id, token, tracker))
+        except BaseException as error:
+            mine.set_exception(error)
+        finally:
+            del GOING_ON[watch_id]
+    return check
 
 
 def check_now(watch_id, token, tracker):
@@ -558,13 +577,12 @@ def check_now(watch_id, token, tracker):
         today = f'{utc_now():%Y-%m-%d}'
         first = all(item.checked_at is None and not item.failures for item in items) and limits.take(session, f'first-price:{watch_id}:{today}', 1)
         if not first and not limits.take(session, f'check-now:{user_id}:{today}', limits.CHECK_NOW_PER_DAY):
-            raise AuthFailure(429, f'You can use "Check now" {limits.CHECK_NOW_PER_DAY} times a day, and today’s are used up. The automatic checks go on.')
+            raise AuthFailure(429, f'You can use “Check now” {limits.CHECK_NOW_PER_DAY} times a day, and today’s are used up. The automatic checks go on.')
         if not all([limits.take(session, f'check-now:all:{today}', limits.CHECK_NOW_PER_DAY_ALL) for _ in ids]):
-            raise AuthFailure(429, 'Everyone together has used up today\'s "Check now". The next automatic check still comes.')
+            raise AuthFailure(429, 'Everyone together has used up today’s “Check now”. The next automatic check still comes.')
     with tracker.client() as client:
         checker = Checker(tracker.auth.engine, client, tracker.keys(), site=tracker.site(), out=log)
-        with ThreadPoolExecutor(len(ids)) as pool:  # One answer can take a minute, so two shops are asked at once.
-            failed = [error for error in pool.map(lambda id: look(checker, id), ids) if error]
+        failed = look(checker, *ids)
         if len(failed) == len(ids):  # With two shops, one new price is worth showing.
             if not first:
                 with tracker.scope() as session:
@@ -572,7 +590,6 @@ def check_now(watch_id, token, tracker):
             raise failed[0]
         checker.deliver(again=False)
         checker.deliver_mail(again=False)
-        cutouts.start(tracker.scope, client, tracker.keys())
     with tracker.scope() as session:
         return views(session, [owned(session, user_id, watch_id)])[0]
 

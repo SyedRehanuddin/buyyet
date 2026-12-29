@@ -44,6 +44,11 @@ def call(client, token, method, *, picture=None, **payload):
     return body['result']
 
 
+def is_closed(error):
+    """Whether Telegram said that nothing can arrive in this chat: the person stopped the bot there, or left Telegram."""
+    return isinstance(error, Refused) and any(words in error.answer for words in ('bot was blocked by the user', 'user is deactivated'))
+
+
 def username(client, token):
     return call(client, token, 'getMe')['username']
 

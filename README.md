@@ -136,7 +136,7 @@ These need no database or internet connection and run on every push. The Postgre
 
 ### Full application
 
-The full application also needs PostgreSQL and API keys for the price services. [`.env.example`](.env.example) documents the database settings.
+The full application also needs PostgreSQL and API keys for the price services. [`.env.example`](.env.example) lists every setting.
 
 ## Known limitations
 

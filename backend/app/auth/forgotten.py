@@ -20,7 +20,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, SecretStr, field_validator
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from .. import mail
 from ..browser.security import clear_cookies
@@ -154,6 +154,9 @@ def send_link(site, email, key, origin, crowded=False):
     if not proven:
         uses.append(('password-link:unproven', limits.UNPROVEN_LINKS_PER_DAY_ALL))
     with site.client() as client:
+        if mailed and proven and mail.resume(client, keys, email):
+            with site.scope() as session:  # They asked for this link, not for the alerts that they had stopped.
+                session.execute(update(TrackerEmail).where(TrackerEmail.user_id == user.id).values(since=None))
         sent = mailed and by_email(site, client, keys, email, subject, [asked + ' If it was you, press the button.', works, ignore],
                                    uses, origin, ('Choose a new password', links[EMAIL]))
         if chat is not None and proven and mailed:

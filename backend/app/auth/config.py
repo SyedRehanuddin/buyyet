@@ -4,14 +4,17 @@ import os
 from pathlib import Path
 from dotenv import dotenv_values
 
+LONGEST = 30 * 86400
+UNFIT = f'AUTH_SESSION_SECONDS must be an integer from 60 to {LONGEST}.'
+
 
 @dataclass(frozen=True)
 class AuthSettings:
     session_seconds: int = 3600
 
     def __post_init__(self):
-        if type(self.session_seconds) is not int or not 60 <= self.session_seconds <= 86400:
-            raise ValueError('AUTH_SESSION_SECONDS must be an integer from 60 to 86400.')
+        if type(self.session_seconds) is not int or not 60 <= self.session_seconds <= LONGEST:
+            raise ValueError(UNFIT)
 
     @classmethod
     def from_environment(cls, environ=None, *, env_file: Path | None = None):
@@ -24,4 +27,4 @@ class AuthSettings:
         try:
             return cls(int(value))
         except (TypeError, ValueError):
-            raise ValueError('AUTH_SESSION_SECONDS must be an integer from 60 to 86400.') from None
+            raise ValueError(UNFIT) from None

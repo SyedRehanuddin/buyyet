@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createBrowserAuthClient, type AuthError, type Credentials } from '../lib/browser-auth';
 import { createAuthSession, type AuthSnapshot } from '../lib/auth-session';
+import { whileOpen } from '../lib/in-use';
 import type { Tracker } from '../lib/tracker';
 import type { AccountSecurityAction } from '../lib/account-security';
 
@@ -30,7 +31,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const refresh = () => { if (document.visibilityState === 'visible' && !session.getSnapshot().needsCheck) void session.refresh(); };
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
-    const timer = window.setInterval(() => { if (session.getSnapshot().status === 'authenticated') refresh(); }, 30000);
+    const stop = whileOpen(() => { if (session.getSnapshot().status === 'authenticated') refresh(); });
     try {
       if ('BroadcastChannel' in window) {
         channel.current = new BroadcastChannel('stocktracker-session-notices');
@@ -41,7 +42,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       session.cancelCheck();
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
-      window.clearInterval(timer);
+      stop();
       channel.current?.close(); channel.current = null;
     };
   }, [session]);

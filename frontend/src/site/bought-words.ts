@@ -1,7 +1,7 @@
 import type { Purchase } from '../lib/tracker';
-import { inr } from './answer';
+import { dated, inr } from './answer';
 
-const day = (at: string) => new Date(at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' });
+const day = (at: string) => dated(at, { month: 'long', timeZone: 'Asia/Kolkata' });
 type Priced = Pick<Purchase, 'paid' | 'usual' | 'highest' | 'lowest' | 'days'>;
 /** How good the price was on the day, from our own saved prices only. */
 export function onTheDay({ paid, usual, highest, lowest, days }: Priced): string {

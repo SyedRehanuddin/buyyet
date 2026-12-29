@@ -35,15 +35,23 @@ def turn_on(request: Request, token: str = Depends(require_token), tracker: Serv
         if site is None or not mail.ready(keys):
             raise AuthFailure(503, 'Emails can’t be sent right now. Try again later.')
         row = session.get(TrackerEmail, user.id)
-        if row is not None:  # The address was confirmed before.
-            row.since = row.since or utc_now()
+        if row is not None and row.since is not None:
             return State(on=True)
-        if not limits.take(session, f'email-ask:{limits.address(user.email)}:{utc_now():%Y-%m-%d}', limits.ADDRESS_CHECKS_PER_DAY):
+        confirmed = row is not None
+        if not confirmed and not limits.take(session, f'email-ask:{limits.address(user.email)}:{utc_now():%Y-%m-%d}', limits.ADDRESS_CHECKS_PER_DAY):
             raise AuthFailure(429, 'The link was already sent several times today. Look in Spam, or try again tomorrow.')
-        if not limits.take_visitor(session, 'address-checks', peer(request), limits.MAILS_ASKED_PER_VISITOR):
+        if not confirmed and not limits.take_visitor(session, 'address-checks', peer(request), limits.MAILS_ASKED_PER_VISITOR):
             raise AuthFailure(429, 'Many of these emails were asked for from your internet connection today. Try again tomorrow, or connect Telegram now.')
         user_id, email = user.id, user.email
     with tracker.client() as client:
+        if confirmed:
+            mail.resume(client, keys, email)
+            with tracker.scope() as session:
+                row = session.get(TrackerEmail, tracker.user(session, token, lock=True))
+                row.since = row.since or utc_now()
+            return State(on=True)
+        if mail.is_stopped(client, keys, email):  # Nobody has proven that it is theirs, so whoever stopped it decides.
+            raise AuthFailure(409, 'Emails don’t reach your address: it doesn’t exist, or they were stopped with “Unsubscribe” in a mail app. Connect Telegram instead.')
         try:
             emails.ask(tracker.scope, client, keys, site, user_id, email)
         except mail.NoneLeft:

@@ -2,6 +2,7 @@
 import hashlib
 import hmac
 import re
+import secrets
 import time
 
 SESSION_COOKIE = '__Host-stocktracker_session'
@@ -10,9 +11,10 @@ TOKEN_PATTERN = re.compile(r'[A-Za-z0-9_-]{43}\Z')
 TTL = 600
 
 
-def sign_csrf(key: bytes, purpose: str, binding: str, *, now=None):
+def sign_csrf(key: bytes, purpose: str, binding: str, *, now=None, mark=None):
+    """`mark` makes every proof another one, so the same proof again means the same request again: see FrontDoor.once()."""
     issued = int(time.time() if now is None else now)
-    prefix = f'v1.{purpose}.{issued}'
+    prefix = f'v2.{purpose}.{issued}.{mark or secrets.token_urlsafe(9)}'
     mac = hmac.new(key, (prefix + '\0' + binding).encode('ascii'), hashlib.sha256).hexdigest()
     return prefix + '.' + mac
 
@@ -21,12 +23,12 @@ def valid_csrf(key, token, purpose, binding, *, now=None):
     if not isinstance(token, str) or len(token) > 256:
         return False
     try:
-        version, supplied_purpose, issued, mac = token.split('.')
+        version, supplied_purpose, issued, mark, mac = token.split('.')
         timestamp = int(issued)
         current = int(time.time() if now is None else now)
-        if version != 'v1' or supplied_purpose != purpose or not 0 <= current - timestamp < TTL:
+        if version != 'v2' or not mark or supplied_purpose != purpose or not 0 <= current - timestamp < TTL:
             return False
-        expected = sign_csrf(key, purpose, binding, now=timestamp)
+        expected = sign_csrf(key, purpose, binding, now=timestamp, mark=mark)
         return hmac.compare_digest(token, expected)
     except (ValueError, TypeError, UnicodeError):
         return False

@@ -156,16 +156,17 @@ export function createBrowserAuthClient({ transport = fetch, origin = () => glob
     }
     // These two wait for the shop's page to be read. That takes the server up to seven minutes on a bad day.
     const timeout = AbortSignal.timeout(/\/(check|shops\/find)$/.test(path) ? 480_000 : 30_000);
+    const lost = () => new AuthError(mutation ? 'uncertain' : 'unavailable', mutation ? 'No answer came back, so this may or may not have been saved. Reload to see.' : 'The server could not be reached. Check your connection and try again.');
     let response: Response;
     try {
       response = await transport(path, { method, headers, credentials: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'same-origin', signal: signal ? AbortSignal.any([signal, timeout]) : timeout, ...(mutation ? { body: JSON.stringify(body ?? {}) } : {}) });
     } catch {
       if (signal?.aborted) throw new AuthError('canceled', 'The request was canceled.');
-      throw new AuthError(mutation ? 'uncertain' : 'unavailable', mutation ? 'No answer came back, so this may or may not have been saved. Reload to see.' : 'The server could not be reached. Check your connection and try again.');
+      throw lost();
     }
     if (response.status === 204) return undefined;
     let data: unknown;
-    try { data = await response.json(); } catch { data = null; }
+    try { data = await response.json(); } catch { if (response.ok) throw lost(); data = null; }
     if (response.ok) return data;
     const detail = object(data) && typeof data.detail === 'string' ? data.detail : null;
     if (response.status === 401) throw new AuthError('session-expired', 'You have been signed out. Sign in again.');
@@ -174,7 +175,8 @@ export function createBrowserAuthClient({ transport = fetch, origin = () => glob
     if (response.status === 409) throw new AuthError('conflict', detail ?? 'That could not be saved.');
     if (response.status === 422) throw new AuthError('validation', detail ?? 'Please check what you typed.');
     if (response.status === 429) throw new AuthError('rate-limited', detail ?? 'Too many tries. Wait a little and try again.');
-    throw new AuthError('unavailable', detail?.startsWith('Authentication service') || detail?.startsWith('Browser service') || !detail ? 'The server had a problem. Try again in a minute.' : detail);
+    // Without words of our own server it was a machine on the way that gave up, and the work can go on behind it.
+    throw new AuthError(mutation && detail === null ? 'uncertain' : 'unavailable', detail?.startsWith('Authentication service') || detail?.startsWith('Browser service') || !detail ? 'The server had a problem. Try again in a minute.' : detail);
   };
   async function request(path: string, signal?: AbortSignal): Promise<AccountResponse> {
     if (path !== '/api/auth/me') throw new AuthError('blocked', 'This account API operation is not enabled.');

@@ -85,8 +85,11 @@ export function ago(value: string, now = Date.now()): string {
   if (hours < 24) return hours === 1 ? '1 hour ago' : `${hours} hours ago`;
   return 'on ' + day(value);
 }
-export const day = (value: string | number) => new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' }).format(new Date(value));
-export const moment = (value: string | number) => new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(value));
+/** A day needs its year after ten months, before the same one comes round again. */
+export const dated = (value: string | number, more: Intl.DateTimeFormatOptions = {}) => new Intl.DateTimeFormat('en-IN', {
+  day: 'numeric', month: 'short', ...more, ...(Date.now() - new Date(value).getTime() > 300 * 86_400_000 && { year: 'numeric' as const }) }).format(new Date(value));
+export const day = (value: string | number) => dated(value);
+export const moment = (value: string | number) => dated(value, { hour: 'numeric', minute: '2-digit' });
 /** The whole date in India, where the shops are: "24 December 2026". */
 export const fullDay = (value: string | number) => new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date(value));
 /** The headline over a list of products. The built-in prices of the demo are from another day, so nothing is said about today then. */

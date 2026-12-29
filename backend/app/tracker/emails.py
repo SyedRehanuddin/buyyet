@@ -71,17 +71,18 @@ def tone_of(headline, found):
 
 
 def week(message, site, stop_code):
-    """The weekly summary as a subject and the content."""
+    """The weekly summary as a subject, the content and what the list of a mail app shows after the subject."""
     products, headline = cards.read_week(message)[1], cards.week_title(message)
     parts = [f'<p style="margin:0 0 14px;padding:0 0 14px;border-bottom:1px solid #dbd1bb"><b>{escape(name)}</b><br>{escape(words)}</p>' for name, words in products]
     parts.append(mail.button('Open my products', f'{site.origin}/#/products'))
+    first = ' '.join(f'{name}: {words}' for name, words in sorted(products, key=lambda product: not cards.to_buy(product[1])))
     return headline, mail.card('buy' if any(cards.to_buy(words) for _, words in products) else 'none', headline, '', parts,
         f'You get this because you turned on the weekly summary. <a href="{site.origin}/#/settings" style="color:inherit">Change your alerts</a>, or '
-        f'<a href="{site.origin}/#/email/stop/{stop_code}" style="color:inherit">stop all alert emails</a>.')
+        f'<a href="{site.origin}/#/email/stop/{stop_code}" style="color:inherit">stop all alert emails</a>.'), first[:200]
 
 
 def alert(message, watch, item, lowest, seller, site, stop_code, *, late=None):
-    """Return the subject and the content. The words come from the saved alert, as in Telegram."""
+    """Return the same three as week(). The words come from the saved alert, as in Telegram."""
     if message.startswith(cards.WEEK + '\n'):
         return week(message, site, stop_code)
     headline, name, found, link = cards.read_alert(message)
@@ -95,11 +96,12 @@ def alert(message, watch, item, lowest, seller, site, stop_code, *, late=None):
         parts.append(f'<img src="{escape(photo)}" alt="" width="504" style="display:block;width:100%;max-width:504px;height:auto;margin:0 0 20px">')
     if price:
         parts.append(mail.line(f'Price: <b>{price}</b>{cards.place_of(found, link)}', 'font-size:24px;line-height:1.3'))
-    parts += [mail.line(escape(row)) for row in [*cards.alert_lines(headline, found, lowest, seller), *([late] if late else [])]]
+    lines = [*cards.alert_lines(headline, found, lowest, seller), *([late] if late else [])]
+    parts += [mail.line(escape(row)) for row in lines]
     if code := shops.code_in(link):
         parts.append(mail.button(f'Open on {shops.shop(code)}', link))
     small = 'You get this because you turned on price alerts by email. '
     if watch is not None:
         small += f'<a href="{site.origin}/#/products/{watch.id}" style="color:inherit">See or pause this product</a>, or '
     small += f'<a href="{site.origin}/#/email/stop/{stop_code}" style="color:inherit">{"stop" if watch is not None else "Stop"} all alert emails</a>.'
-    return ' '.join(subject.split()), mail.card(tone_of(headline, found), headline, name, parts, small)
+    return ' '.join(subject.split()), mail.card(tone_of(headline, found), headline, name, parts, small), ' '.join(row.rstrip('.') + '.' for row in lines)

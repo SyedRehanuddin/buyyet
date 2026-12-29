@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAuth } from '../app/auth';
 import { AuthError } from '../lib/browser-auth';
+import { whileOpen } from '../lib/in-use';
 import { codesOf, shared, type Details, type Line, type Match, type Point, type Product, type ProductList, type Purchase, type Shared, type Update, type WatchSettings } from '../lib/tracker';
 import { demoHistory, demoLines, demoProducts, enoughForDemo, liveDemo } from './demo-data';
 import { demoDetails, demoUpdates } from './demo-details';
@@ -63,18 +64,19 @@ export function AccountStore({ children }: { children: ReactNode }) {
       throw failure;
     }
   }, [owner, rejectRead]);
-  useEffect(() => {
-    const controller = new AbortController();
-    guard(tracker.list(controller.signal)).then(next => { setList(next); setError(''); }).catch((failure: unknown) => { if (!controller.signal.aborted) setError(message(failure)); });
-    return () => controller.abort();
-  }, [tracker, guard, round]);
   const reload = useCallback(() => setRound(n => n + 1), []);
+  // A list that was on its way while something was saved can still say the old thing, so it is asked again.
+  const saves = useRef(0);
+  const save = useCallback(async <T,>(work: Promise<T>): Promise<T> => {
+    saves.current++;
+    try { return await guard(work); } finally { saves.current++; }
+  }, [guard]);
   useEffect(() => {
-    const wake = () => { if (document.visibilityState === 'visible') reload(); };
-    const timer = window.setInterval(wake, 5 * 60_000);
-    document.addEventListener('visibilitychange', wake);
-    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', wake); };
-  }, [reload]);
+    const controller = new AbortController(), before = saves.current;
+    guard(tracker.list(controller.signal)).then(next => { if (before !== saves.current) reload(); else { setList(next); setError(''); } }).catch((failure: unknown) => { if (!controller.signal.aborted) setError(message(failure)); });
+    return () => controller.abort();
+  }, [tracker, guard, reload, round]);
+  useEffect(() => whileOpen(reload), [reload]);
   const history = useCallback((id: string, signal: AbortSignal) => guard(tracker.history(id, signal)), [guard, tracker]);
   const details = useCallback((id: string, signal: AbortSignal) => guard(tracker.details(id, signal)), [guard, tracker]);
   const lines = useCallback((id: string, signal: AbortSignal) => guard(tracker.lines(id, signal)), [guard, tracker]);
@@ -84,34 +86,34 @@ export function AccountStore({ children }: { children: ReactNode }) {
     demo: false, sample: false, base: '#/products', list, error, reload,
     history, details, lines, updates,
     add: async (link, settings) => {
-      const next = await guard(tracker.add(link, settings));
+      const next = await save(tracker.add(link, settings));
       setList(old => old && { ...old, items: [...old.items, next] });
       // Nobody followed it for a while, so its price is old, and the server reads a new one now.
       if (next.checked_at !== null && Date.now() - Date.parse(next.checked_at) > 5 * 3_600_000) for (const seconds of [10, 25, 50, 100, 200]) window.setTimeout(reload, seconds * 1000);
       return next;
     },
-    change: async (id, settings) => { const next = await guard(tracker.change(id, settings)); setList(old => swap(old, next)); return next; },
-    remove: async id => { await guard(tracker.remove(id)); setList(old => old && { ...old, items: old.items.filter(item => item.id !== id) }); },
+    change: async (id, settings) => { const next = await save(tracker.change(id, settings)); setList(old => swap(old, next)); return next; },
+    remove: async id => { await save(tracker.remove(id)); setList(old => old && { ...old, items: old.items.filter(item => item.id !== id) }); },
     check: async id => {
-      try { const next = await guard(tracker.check(id)); setList(old => swap(old, next)); return next; }
-      // Without this a product that has no price yet would go on saying "Checking."
+      try { const next = await save(tracker.check(id)); setList(old => swap(old, next)); return next; }
+      // Without this a product that has no price yet would go on saying "Checking." That is still right when only the connection broke.
       catch (failure) {
-        const wrong = failure instanceof AuthError && failure.kind === 'validation';
-        setList(old => old && { ...old, items: old.items.map(item => item.id === id && item.checked_at === null ? { ...item, failed_checks: item.failed_checks + 1, wrong_link: wrong } : item) });
+        const kind = failure instanceof AuthError ? failure.kind : null;
+        if (kind !== 'uncertain') setList(old => old && { ...old, items: old.items.map(item => item.id === id && item.checked_at === null ? { ...item, failed_checks: item.failed_checks + 1, wrong_link: kind === 'validation' } : item) });
         throw failure;
       }
     },
-    share: async (id, on) => { const next = await guard(on ? tracker.share(id) : tracker.unshare(id)); setList(old => swap(old, next)); return next; },
+    share: async (id, on) => { const next = await save(on ? tracker.share(id) : tracker.unshare(id)); setList(old => swap(old, next)); return next; },
     match: (id, link) => guard(tracker.match(id, link)),
     // If the other one was on the list by itself, the two rows become one.
-    join: async (id, asin) => { const next = await guard(tracker.join(id, asin)); setList(old => old && { ...old, items: old.items.filter(item => item.id === id || !codesOf(item).includes(asin)).map(item => item.id === id ? next : item) }); return next; },
-    leave: async (id, asin) => { const next = await guard(tracker.leave(id, asin)); setList(old => swap(old, next)); return next; },
+    join: async (id, asin) => { const next = await save(tracker.join(id, asin)); setList(old => old && { ...old, items: old.items.filter(item => item.id === id || !codesOf(item).includes(asin)).map(item => item.id === id ? next : item) }); return next; },
+    leave: async (id, asin) => { const next = await save(tracker.leave(id, asin)); setList(old => swap(old, next)); return next; },
     bought, correct: (id, paid) => guard(tracker.correct(id, paid)), forget: id => guard(tracker.forget(id)),
-    buy: async (id, paid, asin) => { const next = await guard(tracker.buy(id, paid, asin)); setList(old => old && { ...old, items: old.items.filter(item => item.id !== id) }); return next; },
+    buy: async (id, paid, asin) => { const next = await save(tracker.buy(id, paid, asin)); setList(old => old && { ...old, items: old.items.filter(item => item.id !== id) }); return next; },
     setTelegram: linked => { setList(old => old && { ...old, telegram_linked: linked, items: linked ? going(old.items) : old.items }); if (!linked) reload(); },
     setEmail: on => { setList(old => old && { ...old, email_alerts: on, items: on ? going(old.items) : old.items }); if (!on) reload(); },
     order: savedOrder, keepOrder: saveOrder,
-  }), [list, error, reload, history, details, lines, updates, bought, guard, tracker]);
+  }), [list, error, reload, history, details, lines, updates, bought, guard, save, tracker]);
   return <StoreContext value={store}>{children}</StoreContext>;
 }
 

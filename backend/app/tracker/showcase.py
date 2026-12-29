@@ -19,7 +19,7 @@ PRODUCTS = (
 )
 # The same product at the other shop, so that the demo can compare one. Both names and prices were read on 24 December 2026.
 ALSO_AT = {'B0G2GMN6Y6': 'itm6e0713f41715b-ACCHHYDBRWKWFUFN'}
-REMEMBER = 300  # Seconds. Anyone can open the demo, and each look would wake the free database.
+REMEMBER = 2 * 3600  # Seconds. Anyone can open the demo, and each look would wake the free database. Every price run brings the answer up to date.
 
 _lock = Lock()
 
@@ -36,9 +36,15 @@ def keep(session):
 
 
 def answer(state, read):
-    """The last answer, kept in the running site for a few minutes."""
+    """The last answer, kept in the running site."""
     with _lock:
         kept = getattr(state, 'demo_answer', None)
         if kept is None or monotonic() - kept[0] >= REMEMBER:
             kept = state.demo_answer = (monotonic(), read())
         return kept[1]
+
+
+def remember(state, found):
+    """After a price run, when the database is awake anyway."""
+    with _lock:
+        state.demo_answer = (monotonic(), found)

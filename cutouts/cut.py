@@ -56,6 +56,18 @@ def fade(photo, a):
     return a if tip.mean() > .003 else np.where(tip, np.minimum(a, keep), a)  # A white cable or lace is not a tip.
 
 
+def solid(a):
+    """Without loose smudges: every real part of a product is solid somewhere."""
+    seen, kept, count = np.pad(a > .05, 1), np.pad(a > .98, 1), 0
+    while kept.sum() > count:  # Until nothing more is joined to a solid pixel
+        count, kept = kept.sum(), square(kept, 1, np.maximum) & seen  # Also at a corner
+        for _ in range(2):  # Along the whole rows, then along the columns
+            run = np.cumsum(~seen)  # One number for all that is seen in one go
+            kept = seen & (np.bincount(run, kept.ravel()) > 0)[run].reshape(seen.shape)
+            seen, kept = seen.T, kept.T
+    return np.where((kept | ~seen)[1:-1, 1:-1], a, 0)
+
+
 def together(photo, strong, second):
     """The shape of the strong model, plus small parts that only the other one found, such as a cable."""
     n, a, b = numbers(photo, strong, second), np.asarray(strong, np.float32), np.asarray(second, np.float32)
@@ -68,6 +80,6 @@ def cut(photo, shape):
     photo = photo.copy()
     photo.thumbnail((MOST, MOST), Image.LANCZOS)
     colours, a = pixels(photo), pixels(shape.resize(photo.size, Image.LANCZOS))
-    a = fade(colours, np.clip((a - .04) / .92, 0, 1))
+    a = solid(fade(colours, np.clip((a - .04) / .92, 0, 1)))
     found = Image.fromarray((np.dstack([own_colours(colours, a), a]) * 255).round().astype(np.uint8), 'RGBA')
     return found.crop(found.getchannel('A').point(lambda value: 255 * (value > 12)).getbbox())

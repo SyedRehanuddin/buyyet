@@ -1,11 +1,14 @@
-import { describe, expect, it } from 'vitest';
-import { answer, atPin, byCloseness, inr, lift, readAmount, ruler, shortName, tidy, summary, when } from '../src/site/answer';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { answer, atPin, byCloseness, day, inr, lift, moment, readAmount, ruler, shortName, tidy, summary, when } from '../src/site/answer';
+import { boughtOn } from '../src/site/bought-words';
 import { demoDate, demoHistory, demoProducts, enoughForDemo, exampleHistory, homeProducts, liveDemo, sampleTarget } from '../src/site/demo-data';
 import { readDemo } from '../src/site/source';
 import { distance, movement, sorted } from '../src/site/list';
 import { sparkLine } from '../src/site/Spark';
 import { needsAccount, siteRoute } from '../src/site/route';
+import shortNames from './short-names.json';
 
+afterEach(() => { vi.useRealTimers(); });
 const seen = { price: 4599, target: 4099, available: true, checked_at: new Date().toISOString() };
 describe('the answer', () => {
   it('lifts the photo as the target comes closer', () => {
@@ -117,12 +120,8 @@ describe('words and amounts', () => {
     expect(['', '0', 'abc', '-5', '4099.999'].map(readAmount)).toEqual([null, null, null, null, null]);
     expect(inr(51599)).toBe('₹51,599'); expect(inr(4599.5)).toBe('₹4,599.50');
   });
-  it('shortens Amazon names', () => {
-    expect(shortName({ asin: 'B0G2GMN6Y6', name: 'EvoFox Katana S Mini Wired Mechanical Keyboard | Hot-Swappable Silent Red Switches' })).toBe('EvoFox Katana S Mini Wired Mechanical Keyboard');
-    expect(shortName({ asin: 'B0D4NLSP87', name: 'Patriot Memory Viper Venom DDR5 RAM 32GB (2X16GB) 6000MT/s' })).toBe('Patriot Memory Viper Venom DDR5 RAM 32GB');
-    expect(shortName({ asin: 'B0G2GKKDB7', name: 'EvoFox Katana S Mini Wired Mechanical Keyboard | Red Switches (White)' })).toBe('EvoFox Katana S Mini Wired Mechanical Keyboard, White');
-    expect(shortName({ asin: 'B0GQTSHLLR', name: 'Boat Cable Black (Black)' })).toBe('Boat Cable Black');
-    expect(shortName({ asin: 'B0GQTSHLLR', name: 'Boat Cable (Pack of 2)' })).toBe('Boat Cable');
+  it('shortens names, as the messages do (test_telegram_cards.py)', () => {
+    expect(shortNames.map(([name]) => shortName({ asin: 'B0D4NLSP87', name }))).toEqual(shortNames.map(([, short]) => short));
     expect(shortName({ asin: 'B0D4NLSP87', name: null })).toBe('Amazon product B0D4NLSP87');
   });
 });
@@ -170,7 +169,15 @@ describe('demo and addresses', () => {
       expect(points.filter((point, index) => point.price !== old[index].price && old[index].price !== product.price)).toEqual([]);
     }
   });
+  it('gives a date its year before the same day comes round again', () => {
+    const at = '2026-12-31T20:00:00Z', here = new Date(at).getDate() === 1 ? '1 Jan' : '31 Dec', year = here === '1 Jan' ? 2027 : 2026;
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2027-01-03T06:00:00Z') });
+    expect([day(at), boughtOn(at)]).toEqual([here, 'Bought on 1 January']); expect(moment(at)).not.toContain(String(year));
+    vi.setSystemTime(Date.parse('2027-12-31T20:00:00Z'));
+    expect([day(at), boughtOn(at)]).toEqual([`${here} ${year}`, 'Bought on 1 January 2027']); expect(moment(at)).toContain(`${here} ${year}, `);
+  });
   it('says today only about prices of today', () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-12-30T06:00:00Z') });
     const now = new Date().toISOString(), real = demoProducts.map(item => ({ ...item, sample: undefined, checked_at: now }));
     expect(summary(demoProducts).words).toBe('Two to buy.'); expect(summary(real).words).toBe('Two to buy today.');
     expect(summary(demoProducts.filter(item => item.id === 'keyboard')).words).toBe('Nothing to buy.'); expect(when(demoProducts[0])).toBe('on 24 Dec'); expect(when(real[0])).toBe('today');

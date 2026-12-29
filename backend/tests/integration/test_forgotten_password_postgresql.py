@@ -29,6 +29,7 @@ KEYS = {'TELEGRAM_BOT_TOKEN': 't', 'BREVO_API_KEY': 'b', 'MAIL_FROM': 'site@exam
 class Site:
     def __init__(self, databases):
         self.engine, self.mails, self.chats, self.works, self.peer = databases.application, [], [], True, str(uuid4())
+        self.stopped = []
         self.app = create_app(database_settings=databases.app_target.settings, browser_settings=BrowserSettings(ORIGIN, b'k' * 40))
         self.app.state.tracker_keys, self.app.state.later = dict(KEYS), lambda work, *details: work(*details)
         self.app.state.tracker_client = httpx2.Client(transport=httpx2.MockTransport(self.internet))
@@ -38,9 +39,14 @@ class Site:
             self.user = session.scalar(select(User.id).where(User.email == self.email))
 
     def internet(self, request):
-        body = json.loads(request.content)
         if not self.works:
             return httpx2.Response(500, json={})
+        if 'blockedContacts' in request.url.path:
+            if request.method == 'GET':
+                return httpx2.Response(200, json={'contacts': [{'email': email, 'senderEmail': None} for email in self.stopped]})
+            self.stopped.remove(request.url.path.rpartition('/')[2])
+            return httpx2.Response(204)
+        body = json.loads(request.content)
         if request.url.host == 'api.brevo.com':
             assert request.headers['api-key'] == 'b' and body['sender']['email'] == 'site@example.com'
             self.mails.append(body)
@@ -126,6 +132,16 @@ def test_a_link_sets_a_new_password_once_and_signs_out_every_browser(site):
         answer = site.reset(used, OLD)
         assert answer.status_code == 400 and 'already used' in answer.json()['detail']
     assert site.login(NEW) == 200
+
+
+def test_a_link_reaches_somebody_who_stopped_the_alerts_in_their_mail_app(site):
+    site.stopped = [site.email]
+    site.forgot()
+    assert site.stopped == [site.email]  # Not confirmed: whoever pressed Unsubscribe there may be somebody else.
+    site.confirm(); site.change(update(TrackerEmail).values(since=func.now()))
+    assert site.reset(site.code()).status_code == 200 and site.stopped == []
+    with Session(site.engine) as session:
+        assert session.get(TrackerEmail, site.user).since is None  # The alerts stay stopped.
 
 
 def test_the_answer_is_the_same_for_an_unknown_and_a_closed_account(site):

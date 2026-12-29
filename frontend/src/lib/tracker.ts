@@ -209,15 +209,20 @@ export function shared(value: unknown): Shared {
   const nobody = { id: '00000000-0000-4000-8000-000000000000', failed_checks: 0, pin: null, target: null, paused: false, share: null, stopped: false, pin_price: null, pin_refused: false, wrong_link: false };
   return { product: product({ ...value.product, ...nobody }), points: points(value.points), details: details(value.details), lines: lines(value.lines) };
 }
+/** One change after the other. Sent side by side, the first of two quick ones could arrive last and win. */
+function inOrder() {
+  let last: Promise<unknown> = Promise.resolve();
+  return <T,>(work: () => Promise<T>): Promise<T> => { const next = last.then(work); last = next.catch(() => undefined); return next; };
+}
 export function createTracker(send: TrackerSend) {
-  const at = (watch: string) => '/api/tracker/products/' + watch;
+  const at = (watch: string) => '/api/tracker/products/' + watch, next = inOrder();
   return {
     list: async (signal?: AbortSignal) => productList(await send('GET', '/api/tracker/products', undefined, signal)),
     history: async (watch: string, signal?: AbortSignal) => points(await send('GET', at(watch) + '/history', undefined, signal)),
     details: async (watch: string, signal?: AbortSignal) => details(await send('GET', at(watch) + '/details', undefined, signal)),
     updates: async (signal?: AbortSignal) => listOf(await send('GET', '/api/tracker/updates', undefined, signal), update),
     add: async (link: string, settings: WatchSettings) => product(await send('POST', '/api/tracker/products', { product: link, ...settings })),
-    change: async (watch: string, settings: WatchSettings) => product(await send('PATCH', at(watch), settings)),
+    change: (watch: string, settings: WatchSettings) => next(async () => product(await send('PATCH', at(watch), settings))),
     remove: async (watch: string) => { await send('DELETE', at(watch)); },
     check: async (watch: string) => product(await send('POST', at(watch) + '/check')),
     share: async (watch: string) => product(await send('POST', at(watch) + '/share')),
@@ -249,7 +254,7 @@ export function createTracker(send: TrackerSend) {
     },
     emailOff: async () => { await send('DELETE', '/api/tracker/email'); },
     choices: async (signal?: AbortSignal) => choices(await send('GET', '/api/tracker/alerts', undefined, signal)),
-    choose: async (change: Partial<AlertChoices>) => choices(await send('PATCH', '/api/tracker/alerts', change)),
+    choose: (change: Partial<AlertChoices>) => next(async () => choices(await send('PATCH', '/api/tracker/alerts', change))),
     telegramUnlink: async () => { await send('DELETE', '/api/tracker/telegram'); },
   };
 }

@@ -241,6 +241,9 @@ def test_the_target_can_be_picked_typed_and_removed(chat):
     assert items(chat)[0]['target'] == '1100.00'
     chat.write('950')  # One product, so nothing has to be chosen.
     assert items(chat)[0]['target'] == '950.00'
+    chat.write('₹९३०')  # Hindi digits
+    assert items(chat)[0]['target'] == '930.00'
+    chat.write('950')
     assert 'which product' in chat.write('700001')['text'] and items(chat)[0]['target'] == '950.00'  # Above its price: perhaps a PIN code.
     chat.write(OTHER)
     assert 'which product' in chat.write('940')['text']
@@ -500,7 +503,8 @@ def test_commands_of_the_first_bot_get_an_answer_and_leave_the_menu(chat):
     connect(chat); chat.write(ASIN); chat.write(OTHER)
     for words, answer in (('/users', 'old bot'), ('/removeuser 5', 'old bot'), ('/rename', 'nothing to rename'), ('/status', 'Press a number'),
                           ('/resume', 'Pause messages'), ('/chart', 'chart of which'), ('/remove', 'Stop watching which'), ('/pause', 'Pause messages'),
-                          ('Hello!', 'Press a number'), ('help', 'How it works'), ('2', 'Your call.')):
+                          ('Hello!', 'Press a number'), ('help', 'How it works'), ('2', 'Your call.'), ('/stop', 'Pause messages'),
+                          ('STOP', 'Pause messages'), ('Remove', 'Stop watching which')):
         assert answer in chat.write(words)['text'], words
     chat.phone.calls.clear()
     chat.write('/start')
@@ -510,6 +514,7 @@ def test_commands_of_the_first_bot_get_an_answer_and_leave_the_menu(chat):
 
 def test_every_command_in_the_menu_answers(chat):
     connect(chat); chat.write(ASIN); chat.write(OTHER)
+    assert chat.write('/settings')['text'] == chat.write('/alerts')['text'] == chat.write('Settings')['text']
     for name, _ in telegram.COMMANDS:
         before = max(chat.phone.chat)
         chat.write('/' + name + '@test_bot')

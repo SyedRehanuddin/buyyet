@@ -40,17 +40,26 @@ def test_signup_rejects_invalid_and_extra_input(change):
         RegisterInput(**({'email':'fictional@example.com','password':'fictional-long-password'}|change))
 
 
-@pytest.mark.parametrize('seconds',['0','59','86401','not-a-number',''])
+@pytest.mark.parametrize('seconds',['0','59','2592001','not-a-number',''])
 def test_invalid_session_duration_is_sanitized(seconds):
     from backend.app.auth.config import AuthSettings
     with pytest.raises(ValueError) as caught:AuthSettings.from_environment({'AUTH_SESSION_SECONDS':seconds})
-    assert str(caught.value)=='AUTH_SESSION_SECONDS must be an integer from 60 to 86400.'
+    assert str(caught.value)=='AUTH_SESSION_SECONDS must be an integer from 60 to 2592000.'
 
 
 def test_session_duration_default_and_override():
     from backend.app.auth.config import AuthSettings
     assert AuthSettings.from_environment({}).session_seconds==3600
     assert AuthSettings.from_environment({'AUTH_SESSION_SECONDS':'120'}).session_seconds==120
+
+
+def test_the_site_keeps_people_signed_in_as_long_as_the_privacy_page_says():
+    from pathlib import Path
+    from backend.app.auth.config import AuthSettings
+    root = Path(__file__).resolve().parents[2]
+    seconds = re.search(r'AUTH_SESSION_SECONDS=(\d+)', (root / 'Dockerfile').read_text(encoding='utf-8'))[1]
+    assert AuthSettings.from_environment({'AUTH_SESSION_SECONDS':seconds}).session_seconds==30*86400
+    assert 'signed in for up to 30 days' in (root / 'frontend/src/site/Privacy.tsx').read_text(encoding='utf-8')
 
 
 def test_login_response_does_not_expose_token_in_repr():

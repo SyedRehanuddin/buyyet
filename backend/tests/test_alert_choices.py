@@ -90,17 +90,19 @@ def test_the_seller_is_named_once_and_a_late_message_says_when_the_price_was_see
     card = cards.alert(message, watch, product, None, '<b>B</b>', late='This was the price on 26 Dec, 11:40 PM.')
     assert card.text.count('old by') == 1 and '&lt;b&gt;B&lt;/b&gt;' in card.text and '<b>B</b>' not in card.text
     assert card.text.endswith('<i>This was the price on 26 Dec, 11:40 PM.</i>')
-    subject, content = emails.alert(message, watch, product, None, '<b>B</b>', N(origin='https://x.example'), 'code',
-                                    late='This was the price on 26 Dec, 11:40 PM.')
+    subject, content, first = emails.alert(message, watch, product, None, '<b>B</b>', N(origin='https://x.example'), 'code',
+                                           late='This was the price on 26 Dec, 11:40 PM.')
     assert subject == 'New seller: Buds, ₹900' and content.count('old by') == 1 and '<b>B</b>' not in content and '11:40 PM' in content
+    assert first == 'Now sold by <b>B</b>, before by A. This was the price on 26 Dec, 11:40 PM.'  # page() makes it harmless.
 
 
 def test_the_summary_is_dressed_up_for_the_chat_and_for_email():
     message = 'Your week\n2 products\n\nTom & Jerry\n₹90, down ₹10 this week.\n\nBuds\nSold out.'
     card = cards.alert(message, None, None, None, None, site='https://x.example')
     assert card.text == '<b>Your week: 2 products</b>\n\n<b>Tom &amp; Jerry</b>\n₹90, down ₹10 this week.\n\n<b>Buds</b>\nSold out.'
-    subject, content = emails.alert(message, None, None, None, None, N(origin='https://x.example'), 'code')
+    subject, content, first = emails.alert(message, None, None, None, None, N(origin='https://x.example'), 'code')
     assert subject == 'Your week: 2 products' and 'Tom &amp; Jerry' in content and '/#/email/stop/code' in content
+    assert first == 'Tom & Jerry: ₹90, down ₹10 this week. Buds: Sold out.'
     assert cards.alert(message, None, None, None, None).buttons  # Also without the public address.
 
 
@@ -119,6 +121,20 @@ def test_an_email_has_the_colour_of_the_answer():
 
 def test_the_last_line_of_an_email_is_a_whole_sentence():
     assert '>Stop all alert emails</a>.' in mailed(cards.CHEAPER, watch=False) and ', or <a href="https://x.example/#/email/stop/code"' in mailed('Price dropped')
+
+
+def test_what_is_to_buy_comes_first_in_the_list_of_a_mail_app():
+    message = 'Your week\n2 products\n\nPan\n₹90. ₹5 above your target.\n\nBuds\n₹80. At your target.'
+    assert emails.alert(message, None, None, None, None, N(origin='https://x.example'), 'code')[2].startswith('Buds: ₹80. At your target. Pan: ')
+    page = mail.page('<tr><td>Words</td></tr>', first='<b>x</b> & y')
+    assert page.index('&lt;b&gt;x&lt;/b&gt; &amp; y') < page.index('BuyYet') and 'display:none' in page and 'display:none' not in mail.page('')
+
+
+def test_an_email_has_a_plain_text_version():
+    html = mail.card('buy', 'Buy it.', 'Tom & Jerry', [mail.line('Price: <b>₹900</b>', 'font-size:24px'), mail.line('₹54 below your target of ₹954'),
+                                                      mail.button('Open on Amazon', 'https://x.example/?a=1&b=2')], 'You asked. <a href="https://x.example/#/stop">Stop</a>.')
+    assert mail.plain(html).split('\n') == ['Buy it.', 'Tom & Jerry', 'Price: ₹900', '₹54 below your target of ₹954',
+                                            'Open on Amazon (https://x.example/?a=1&b=2)', 'You asked. Stop (https://x.example/#/stop).']
 
 
 def test_an_email_needs_no_style_sheet_and_loads_only_the_logo():

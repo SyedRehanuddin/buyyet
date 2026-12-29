@@ -10,7 +10,7 @@ from sqlalchemy import select, text, update
 from ..auth.dependencies import require_token
 from ..auth.service import AuthFailure
 from ..database.base import utc_now
-from . import compare, limits, shops
+from . import compare, insight, limits, shops
 from .checker import Checker
 from .models import TrackerDetail, TrackerItem, TrackerShare, TrackerWatch
 from .routes import (
@@ -98,7 +98,7 @@ def find(watch_id: UUID, data: Link, token: str = Depends(require_token), tracke
         if failed:
             with tracker.scope() as session:
                 limits.give_back_failed(session, f'compare:{user_id}:{today}')
-            raise failed
+            raise failed[0]
     with tracker.scope() as session:
         user_id = tracker.user(session, token)
         watch, item = owned(session, user_id, watch_id)
@@ -122,6 +122,7 @@ def join(watch_id: UUID, data: Same, later: BackgroundTasks, token: str = Depend
         if other is None:
             raise AuthFailure(404, 'Paste the link of the other shop again.')
         room_for(session, other.asin)
+        settings = watch.pin, watch.target_price
         if alone is not None:
             watch.pin = watch.pin or alone.pin
             watch.target_price = watch.target_price if watch.target_price is not None else alone.target_price
@@ -130,7 +131,8 @@ def join(watch_id: UUID, data: Same, later: BackgroundTasks, token: str = Depend
             session.delete(alone)
             session.flush()
         watch.other_id = other.id
-        watch.forget_alerts()
+        if (watch.pin, watch.target_price) != settings:
+            watch.forget_alerts()  # Otherwise what they were told about the first shop holds, and only a better price is news.
         session.flush()
         return views(session, [(watch, item)])[0]
 
@@ -144,8 +146,11 @@ def leave(watch_id: UUID, asin: str, token: str = Depends(require_token), tracke
         kept = next((one for one in items if one.asin != asin), None)
         if len(items) < 2 or asin not in [one.asin for one in items]:
             raise AuthFailure(404, 'It isn’t followed at that shop any more. Reload the page.')
+        told = Checker.last_told(session, watch, *items)
         watch.item_id, watch.other_id = kept.id, None
-        watch.forget_alerts()
+        watch.reject(asin, None)
+        if told and insight.alert_product(told) == asin:
+            watch.forget_alerts()  # That message was about the shop that goes, so the price at the other one is news.
         session.flush()
         return views(session, [(watch, kept)])[0]
 

@@ -9,7 +9,9 @@ from urllib.parse import urlsplit
 PHOTO_HOSTS = {'m.media-amazon.com', 'images-eu.ssl-images-amazon.com', 'rukmini1.flixcart.com', 'rukmini2.flixcart.com', 'rukminim1.flixcart.com', 'rukminim2.flixcart.com'}
 # Shown elsewhere on the page, or long postal addresses nobody shops by.
 SKIP_SPEC = re.compile(r'contact|best sellers rank|customer reviews|^asin$|unit of measure|^date first'
-                       r'|^manufacturer$|^number of (items|packs)$|^item type name$|^global trade|^unit count$', re.I)
+                       r'|^manufacturer$|^number of (items|packs)$|^item type name$|^global trade|^unit count$|^(packer|importer|upc)$|^is discontinued', re.I)
+AUTHOR = re.compile(r' \((?:Author|Editor|Illustrator|Translator|Narrator|Contributor)\b.*')  # "James Clear (Author) Format: Paperback"
+FROM_A_LIST = re.compile('[a-z0-9]+(_[a-z0-9]+)+')  # Some sellers leave the shop's own name of a choice, such as active_noise_cancellation.
 LARGEST = 2**31 - 1
 ABOUT = 1500  # Letters. Some sellers write pages.
 FANCY = re.compile('[\U0001d400-\U0001d7ff]+')  # Maths letters some sellers use as bold text. Screen readers spell them out.
@@ -49,7 +51,9 @@ def specs(value):
         if type(entry) is not dict:
             continue
         name, text = words(entry.get('type'), 80), words(entry.get('value'), 400)
-        if name and text and not SKIP_SPEC.search(name):
+        if text and FROM_A_LIST.fullmatch(text):
+            text = text.replace('_', ' ').capitalize()
+        if name and text and not SKIP_SPEC.search(name) and text.casefold() not in ('unknown', name.casefold()):
             found.setdefault(name, text)
     return [[name, text] for name, text in found.items()][:40]
 
@@ -167,17 +171,22 @@ def sales(value):
     return int(found[1]) * (1000 if found[2] else 1) if found else None
 
 
+def table(item):
+    """The page's own table. For watches, clothes and more, Amazon has a page without the technical one."""
+    return next((rows for name in ('technical_details', 'product_details') if type(rows := item.get(name)) is dict and rows), {})
+
+
 def read_scrapedo(item):
     """For the first look at a product. Bright Data's reply brings the rest a moment later."""
-    photos, table, ranks = item.get('images'), item.get('technical_details'), item.get('best_seller_rankings')
+    photos, ranks = item.get('images'), item.get('best_seller_rankings')
     narrowest = ranks[-1] if type(ranks) is list and ranks and type(ranks[-1]) is dict else {}
     comments = topics(said(item.get('reviews_summary')))
     found = {
         'photos': [link for link in lines([entry.get('url') for entry in photos if type(entry) is dict], 12, 500) if photo(link)] if type(photos) is list else [],
         'features': lines(item.get('about_item'), 12, 600),
-        'specs': specs([{'type': name, 'value': value} for name, value in table.items()] if type(table) is dict else None),
+        'specs': specs([{'type': name, 'value': value} for name, value in table(item).items()]),
         'seller': words(item.get('sold_by'), 200),
-        'brand': words(item.get('brand'), 120),
+        'brand': (brand := words(item.get('brand'), 300)) and words(AUTHOR.sub('', brand), 120),
         'path': named(item.get('category_path')),
         'stars': parted(item.get('customer_reviews'), item.get('total_ratings')),
         'bought': sales(item.get('sales_volume')),
@@ -287,8 +296,9 @@ def merge(old, new):
     """Things that stay true are kept when a reply leaves them out; things that change are not."""
     kept = {name: old[name] for name in ('photos', 'features', 'about', 'specs', 'stars', 'options', 'brand', 'path', 'more', 'chosen', 'aspects') if name in old}
     result = kept | new
-    if len(old.get('specs', ())) > len(new.get('specs', ())):
-        result['specs'] = old['specs']  # Some replies hold only the first few rows.
+    for name in ('specs', 'chosen'):  # Some replies hold only the first few rows, or the colour without the size.
+        if len(old.get(name, ())) > len(new.get(name, ())):
+            result[name] = old[name]
     if 'more' in old and 'more' in new and not new['more']['topics']:
         result['more'] = new['more'] | {'topics': old['more']['topics']}
     return result
