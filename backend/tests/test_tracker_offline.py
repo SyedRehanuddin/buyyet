@@ -8,8 +8,8 @@ import pytest
 
 from backend.app.auth.service import AuthFailure
 from backend.app.tracker import details, providers, routes
-from backend.app.tracker.checker import alert_text, decide
-from backend.app.tracker.providers import CheckFailed, Reading, WrongLink
+from backend.app.tracker.checker import Checker, alert_text, decide
+from backend.app.tracker.providers import CheckFailed, NoPrice, Reading, WrongLink
 
 ASIN, PIN = 'B0GQTSHLLR', '700001'
 BRIGHT = {'title': 'Earbuds', 'asin': ASIN, 'final_price': 4599, 'initial_price': 5999, 'currency': 'INR',
@@ -157,6 +157,34 @@ def test_a_link_that_can_never_work_says_so():
 def test_unclear_answers_are_failures_and_never_out_of_stock(change):
     with pytest.raises(CheckFailed):
         providers.brightdata(client((200, [BRIGHT | change])), 'k', ASIN)
+
+
+def fetch(monkeypatch, *answers, allowed=lambda names: True, code=ASIN, **options):
+    """One reading from Bright Data without a database: what it was asked for, what was counted, and the price or error."""
+    http, counted = client(*answers), []
+    checker = Checker(None, http, {'BRIGHTDATA_API_KEY': 'k'})
+    monkeypatch.setattr(providers, 'brightdata_credits_left', lambda *_: None)
+    monkeypatch.setattr(checker, '_take', lambda *uses: allowed([name for name, _ in uses]) and not counted.append(len(uses)))
+    try:
+        found = checker.fetch(code, **options).price
+    except CheckFailed as error:
+        found = type(error), str(error)
+    kinds = {providers.BRIGHTDATA_DATASET: 'everyday', providers.BRIGHTDATA_FULLER: 'fuller', providers.BRIGHTDATA_FLIPKART: 'flipkart'}
+    return [kinds[r.url.params['dataset_id']] for r in http.requests], len(counted), found
+
+
+def test_an_unclear_everyday_reply_is_asked_again_in_full_once(monkeypatch):
+    clear, unclear, down = (200, [BRIGHT]), (200, [BRIGHT | {'final_price': None}]), (500, {})
+    price, words = D('4599.00'), (NoPrice, 'Bright Data did not clearly show price and stock')
+    assert fetch(monkeypatch, clear) == (['everyday'], 1, price)
+    assert fetch(monkeypatch, unclear, clear) == (['everyday', 'fuller'], 2, price)
+    assert fetch(monkeypatch, unclear, unclear) == (['everyday', 'fuller'], 2, words)
+    asked, counted, (_, said) = fetch(monkeypatch, unclear, down)
+    assert (asked, counted) == (['everyday', 'fuller'], 2) and '500' in said
+    assert fetch(monkeypatch, down)[0] == ['everyday']  # An outage is no reason to ask twice.
+    assert fetch(monkeypatch, down, unclear, fuller=True) == (['fuller', 'everyday'], 2, words)  # It was asked already.
+    assert fetch(monkeypatch, unclear, allowed=lambda names: len(names) == 2) == (['everyday'], 1, words)  # No fuller one is left today.
+    assert fetch(monkeypatch, (200, [FLIPKART | {'price': None}]), code=FLIP) == (['flipkart'], 1, words)
 
 
 def test_out_of_stock_has_no_price():

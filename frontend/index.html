@@ -4,13 +4,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="theme-color" content="#FFC21A">
-    <meta name="description" content="Name your price for a product. BuyYet watches it and messages you on Telegram or by email when it gets there.">
+    <meta name="description" content="Paste a product link from Amazon.in or Flipkart and name your price. BuyYet messages you on Telegram or by email when it gets there. Free for five products.">
     <link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource-variable/big-shoulders/files/big-shoulders-latin-opsz-normal.woff2">
     <link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource-variable/public-sans/files/public-sans-latin-wght-normal.woff2">
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <link rel="apple-touch-icon" href="/touch-icon.png">
     <link rel="manifest" href="/manifest.webmanifest">
-    <title>BuyYet</title>
+    <title>Price alerts for Amazon.in and Flipkart | BuyYet</title>
     <script>
       // Dark is the look of the site. Light, or the setting of the device, is a choice in Settings.
       try {
@@ -25,7 +25,17 @@
     <div id="root"></div>
     <!-- White becomes the warm white of the site, #fbf6ea. Every other colour changes as little as that, and see-through stays see-through. -->
     <svg width="0" height="0" aria-hidden="true"><filter id="warm" color-interpolation-filters="sRGB"><feColorMatrix values=".984 0 0 0 0 0 .965 0 0 0 0 0 .918 0 0 0 0 0 1 0"/></filter></svg>
-    <noscript>BuyYet needs JavaScript to show live prices.</noscript>
+    <!-- The words of the home page (Home.tsx) for search engines and browsers that run no scripts. Change both together: a test compares them. -->
+    <noscript>
+      <h1>Price alerts for Amazon.in and Flipkart. Free for five products.</h1>
+      <p>Paste a link and name your price. We message you on Telegram or by email when it gets there.</p>
+      <h2>Paste a link</h2><p>From Amazon.in or Flipkart.</p>
+      <h2>Name your price</h2><p>The most you want to pay for it.</p>
+      <h2>We message you</h2><p>As soon as we see that price.</p>
+      <h2>Compare Amazon and Flipkart</h2><p>Add the link from both shops. You see both prices side by side, and one target counts for both.</p>
+      <h2>Checked two to four times a day</h2><p>That includes the night.</p>
+      <p>BuyYet needs JavaScript. Turn it on to try the demo or create an account.</p>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -111,12 +111,12 @@ export function Stage({ product, saved, points, onTarget, sample = false, hint }
     setRead(points![Math.max(0, index)]);
   }
   const middle = begin + span / 2, spot = { '--today': share(price), '--goal': share(at), '--crest': share(crest), '--trough': share(trough) } as CSSProperties;
-  const now = answer(product), said = sample ? `on ${day(product.checked_at!)}` : when(product), same = day(begin) === day(begin + span), first = !enough && points.length > 0;
+  const now = answer(product), said = when({ ...product, sample }), same = day(begin) === day(begin + span), first = !enough && points.length > 0;
   // Said plainly while there is little to see, so an empty graph is not taken for a broken one.
   const note = enough && span < YOUNG ? `Watching since ${day(begin)}. The line grows with every check.` : '';
   return <div className={'stage' + (held ? ' stage-held' : '') + (enough ? '' : ' stage-first')} style={spot}>
     <div ref={box} className="stage-box" onPointerMove={look} onPointerLeave={() => setRead(null)}>
-      <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" role="img" aria-label={!enough ? `The price of ${product.name ?? 'this product'} is ${inr(price)}. There is no history to show yet.` : `${sample ? 'Sample price history' : 'Price history'} of ${product.name ?? 'this product'}, from ${day(begin)} to ${day(begin + span)}. Lowest ${inr(product.lowest ?? price)}, highest ${inr(product.highest ?? price)}, ${said} ${inr(price)}.`}>
+      <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" role="img" aria-label={!enough ? `The price of ${product.name ?? 'this product'} is ${inr(price)}. There is no history to show yet.` : `${sample ? 'Example price history' : 'Price history'} of ${product.name ?? 'this product'}, from ${day(begin)} to ${day(begin + span)}. Lowest ${inr(product.lowest ?? price)}, highest ${inr(product.highest ?? price)}, ${said} ${inr(price)}.`}>
         {enough && <Line path={path} busy={busy} />}
       </svg>
       {first && <Next below={at > price} />}

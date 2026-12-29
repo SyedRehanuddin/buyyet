@@ -59,6 +59,44 @@ def test_a_shared_link_to_the_site_has_a_picture_and_the_icons_are_served(pages)
     assert [web.get('/' + name).status_code for name in ('cover.png', 'touch-icon.png', 'icon-192.png', 'favicon.svg')] == [200] * 4
 
 
+def test_search_engines_are_told_about_the_home_page_only(pages):
+    (pages / 'index.html').write_text('<head><title>x</title></head>')
+    _, web = client(pages)
+    robots, sitemap = web.get('/robots.txt'), web.get('/sitemap.xml')
+    assert robots.headers['content-type'].startswith('text/plain') and robots.text.splitlines() == ['User-agent: *', 'Allow: /', '', f'Sitemap: {SITE}/sitemap.xml']
+    assert re.findall('<loc>(.*?)</loc>', sitemap.text) == [SITE + '/'] and sitemap.headers['content-type'].startswith('application/xml')
+    home = web.get('/')
+    assert f'<link rel="canonical" href="{SITE}/">' in home.text and 'x-robots-tag' not in home.headers and web.head('/robots.txt').status_code == 200
+    for path in ('/api/auth/me', '/api/unknown', '/p/' + 'a' * 22):  # Accounts and shared products never come up in a search.
+        assert web.get(path).headers['x-robots-tag'] == 'noindex'
+
+
+def test_a_typed_address_opens_its_page(pages):
+    _, web = client(pages)
+    known = re.findall(r"'(/[a-z/]*)': '", (hosted.PAGES.parent / 'src' / 'site' / 'route.ts').read_text(encoding='utf-8'))
+    assert {'/demo', '/account/watchlist', '/register'} < set(known)  # The list was found.
+    for path in [path for path in known if path != '/'] + ['/demo/speaker', '/products/00000000-0000-4000-8000-000000000000']:
+        for typed in (path, path + '/', '/' + path[1:].capitalize()):
+            answer = web.get(typed, follow_redirects=False)
+            assert (answer.status_code, answer.headers['location'], answer.headers['cache-control']) == (302, '/#' + path, 'no-cache'), typed
+        assert web.head(path, follow_redirects=False).status_code == 302 and web.post(path).status_code == 404
+
+
+def test_an_unknown_address_gets_a_page_and_never_another_site(pages):
+    _, web = client(pages)
+    for path in ('/dmeo', '/products/a/b', '/admin', '/demo_', '/email/confirm/abc'):
+        answer = web.get(path, follow_redirects=False)
+        assert answer.status_code == 404 and SCRIPT.strip() in answer.text and answer.headers['x-frame-options'] == 'DENY', path
+        assert answer.headers['content-type'].startswith('text/html') and 'content-security-policy' in answer.headers
+    odd = ('/api', '/api/', '/api/unknown', '/api/tracker/unknown', '/assets', '/p', '/p/a/b', '/.env', '/wp-login.php', '/demo.html', '/demo/%0d%0aSet-Cookie:a=b',
+           '//evil.example', '//evil.example/demo', '/%2f/evil.example', '/%5cevil.example', '/demo//evil.example', '/https:/evil.example', '/demo%0a', '/' + 'a' * 81)
+    for path in odd:
+        answer = web.get(SITE.replace('https', 'http') + path, follow_redirects=False)
+        assert answer.status_code == 404 and answer.json() == {'detail': 'Not found.'} and 'location' not in answer.headers, path
+    # What follows a ? is not taken along, so nothing a link brings can change where it leads.
+    assert web.get('/demo?next=//evil.example', follow_redirects=False).headers['location'] == '/#/demo'
+
+
 @pytest.mark.parametrize('path', ['/docs', '/openapi.json', '/redoc', '/secret.txt', '/assets/../secret.txt', '/api/live-prices',
     '/api/live-prices/remove', '/api/auth/login', '/api/auth/register', '/api/watchlist', '/api/settings', '/api/telegram/link',
     '/api/browser/auth/recovery/request', '/api/tracker/products/1'])

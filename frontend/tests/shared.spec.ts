@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 
+const recent = new Date().toISOString(); // A price of a few days ago would be too old for an answer.
 const secure = 'https://localhost:5999', id = '11111111-2222-4333-8444-555555555551', code = 'aB3dE5fG7hJ9kL1mN3pQ5r';
-const shown = { asin: 'B0GQTSHLLR', name: 'OnePlus Nord Buds 4 Pro E518A', image_url: null, price: '4599.00', list_price: '4999.00', available: true, rating: '4.2', ratings_count: 3227, checked_at: '2026-12-23T16:14:44Z', lowest: '4299.00', highest: '4999.00' };
+const shown = { asin: 'B0GQTSHLLR', name: 'OnePlus Nord Buds 4 Pro E518A', image_url: null, price: '4599.00', list_price: '4999.00', available: true, rating: '4.2', ratings_count: 3227, checked_at: recent, lowest: '4299.00', highest: '4999.00' };
 const good = { kind: 'low', days: 40, days_needed: 14, usual: '4799.00', lowest: '4299.00', highest: '4999.00', list_price_seen: true };
 const details = { checked_at: shown.checked_at, photos: [], features: ['Loud'], specs: [['Colour', 'Black']], stars: null, bought: null, rank: null, seller: 'Cocoblu Retail', sellers: 1, delivery: [], options: [], brand: null, path: [], good_price: good };
 const points = [{ checked_at: '2026-12-22T10:00:00Z', price: '4999.00', available: true }, { checked_at: '2026-12-23T10:00:00Z', price: '4599.00', available: true }];
@@ -74,4 +75,14 @@ test('the demo offers no public link', async ({ page, baseURL }) => {
   await page.goto(secure + '/#/demo/headphones');
   await expect(page.getByRole('heading', { name: 'Your settings' })).toBeVisible();
   await expect(page.getByText('Public page')).toHaveCount(0);
+});
+test('the demo with real prices: another version leads to an account and shows no error', async ({ page, baseURL }) => {
+  await site(page, baseURL!);
+  const days = [5, 0].map(ago => ({ ...points[1], checked_at: new Date(Date.now() - ago * 86_400_000).toISOString() }));
+  await page.route(secure + '/api/tracker/demo', route => route.fulfill({ json: [{ product: shown, points: days, details: { ...details, options: [{ asin: shown.asin, name: 'Black', price: null }, { asin: 'B0G2GMN6Y6', name: 'Red', price: null }] } }] }));
+  await page.goto(`${secure}/#/demo/${shown.asin.toLowerCase()}`);
+  await expect(page.locator('.demo-tag')).toHaveText('Demo');
+  await page.getByText('Watch this too').click();
+  await expect(page.locator('.notice').getByRole('link', { name: 'Create a free account' })).toHaveAttribute('href', '#/register');
+  await expect(page.getByRole('alert')).toHaveCount(0);
 });

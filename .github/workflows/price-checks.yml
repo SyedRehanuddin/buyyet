@@ -4,7 +4,8 @@
 name: Price checks
 on:
   schedule:
-    - cron: '23 */3 * * *'
+    # From 6:07 in the morning in India until 0:07 at night. Between 3 and 6 the free site rests on purpose (backend/app/hosted.py).
+    - cron: '37 0-18/3 * * *'
   workflow_dispatch:
 permissions: {}
 concurrency: price-checks
@@ -13,12 +14,15 @@ jobs:
     # The live site is checked from its own private repository. This copy never runs.
     if: github.repository == 'SyedRehanuddin/StockTracker-V2'
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - name: Ask the site to check prices, then wait for the result
         env:
           RUN: https://buyyet.onrender.com/api/tracker/run
         run: |
+          hour=$(TZ=Asia/Kolkata date +%H)
+          # GitHub can start a run hours late. Then it must not wake the site from its rest.
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [[ "$hour" =~ 0[345] ]]; then echo 'The site rests until 6. The next run asks again.'; exit 0; fi
           # The free site sleeps when nobody visits and needs about a minute to wake up.
           curl -fsS --retry 16 --retry-delay 15 --retry-all-errors --max-time 100 -X POST "$RUN"
           for _ in $(seq 60); do
@@ -26,7 +30,13 @@ jobs:
             case "$answer" in
               *'"status":"running"'*) sleep 8 ;;
               *'"status":"failed"'*) echo "$answer"; exit 1 ;;
-              *) echo "$answer"; exit 0 ;;
+              *) echo "$answer"; break ;;
             esac
           done
-          echo 'The checks took too long.'; exit 1
+          case "$answer" in *'"status":"running"'*) echo 'The checks took too long.'; exit 1 ;; esac
+          # Some products can fail while the others work. GitHub mails about every red run, so for that only the one around noon
+          # turns red, and one started by hand.
+          stuck=$(sed -n 's/.*"stuck":\([1-9][0-9]*\).*/\1/p' <<< "$answer")
+          if [ -n "$stuck" ] && { [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || [[ "$hour" =~ 1[234] ]]; }; then
+            echo "::error::Products without a price from Bright Data for over a day: $stuck. The log on Render names them."; exit 1
+          fi

@@ -21,7 +21,7 @@ from ..auth.dependencies import get_runtime
 from ..auth.service import AuthFailure
 from ..database.base import utc_now
 from ..database.models import AccountStatus, User
-from . import audience, bought, cards, chart, choice_routes, compare_routes, limits, routes, telegram
+from . import audience, bought, cards, chart, choice_routes, compare_routes, limits, routes, shops, telegram
 from .models import TrackerBotUpdate, TrackerTelegram
 from .providers import CheckFailed
 from .routes import Changes, NewProduct, Service
@@ -419,7 +419,7 @@ class Bot:
             return self.say(self.card(p.id, 'You’re already watching this one.'))
         if len(mine.items) >= mine.capacity:
             return self.say(cards.full(mine.items, mine.capacity))
-        p = routes.add(NewProduct(product=asin), self.chat, self.service)
+        p = routes.add(NewProduct(product=shops.url(asin)), self.chat, self.service)
         if p.checked_at is None:
             return self.check(p.id, None)
         self.say(self.card(p.id, 'Added.'))

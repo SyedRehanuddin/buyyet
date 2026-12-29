@@ -50,7 +50,7 @@ test('home: moving the target changes the answer', async ({ page }) => {
   await expect(answer).toHaveText('Not yet.');
   await expect(page.locator('.hero')).toHaveAttribute('data-tone', 'wait');
   await page.getByRole('button', { name: 'EvoFox Katana S Mini' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('EvoFox Katana S Mini');
+  await expect(page.locator('.hero-question')).toContainText('EvoFox Katana S Mini');
 });
 test('home: each answer has its own movement, and none for people who turned motion off', async ({ page }) => {
   await page.goto('/');
@@ -81,16 +81,54 @@ test('a product\'s own page says its answer with a movement, in an account too',
 });
 test('demo: open a product, change the target, undo, remove', async ({ page }) => {
   await page.goto('/#/demo');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Two to buy today.');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Two to buy.');
   await page.getByRole('link', { name: /Sony/ }).click();
+  await expect(page.locator('.demo-tag')).toHaveText('Demo');
   const amount = page.getByLabel('Buy at or below');
   await amount.fill('23,600'); await amount.press('Enter');
   await expect(page.locator('.one-answer')).toHaveText('Buy it.');
   await page.getByRole('button', { name: 'Undo' }).click();
-  await expect(page.locator('.one-answer')).toHaveText('Almost.');
+  await expect(page.locator('.one-answer')).toHaveText('Not yet.');
   await page.getByRole('button', { name: 'Stop watching this product' }).click();
   await page.getByRole('button', { name: 'Yes, stop' }).click();
   await expect(page.locator('.strip')).toHaveCount(4);
+});
+test('demo: a reset also brings back the first order', async ({ page }) => {
+  await page.goto('/#/demo');
+  const names = page.locator('.strip-name strong'), sorting = page.getByRole('group', { name: 'Sort by' }).getByRole('button'), before = await names.allTextContents();
+  await expect(sorting.first()).toHaveAttribute('aria-pressed', 'true');
+  await sorting.last().click();
+  await expect(sorting.last()).toHaveAttribute('aria-pressed', 'true'); expect(await names.allTextContents()).not.toEqual(before);
+  await page.getByRole('button', { name: 'Reset the demo' }).click();
+  await expect(sorting.first()).toHaveAttribute('aria-pressed', 'true'); await expect(names).toHaveText(before);
+});
+test('demo: a product has the same target on the home page, in the list and on its own page', async ({ page }) => {
+  await page.goto('/'); await expect(page.locator('.hero-pick')).toBeVisible();
+  const products = page.locator('.hero-pick button'), amount = page.locator('.stage-handle');
+  for (let at = 0; at < await products.count(); at++) {
+    await page.goto('/#/home'); await expect(products.first()).toBeVisible(); await products.nth(at).click();
+    const target = await amount.getAttribute('aria-valuenow'), name = (await products.nth(at).getAttribute('aria-label'))!;
+    await page.goto('/#/demo'); await page.locator('.strip', { hasText: name.split(' ')[0] }).first().click();
+    await expect(amount).toHaveAttribute('aria-valuenow', target!);
+  }
+});
+test('phone: the demo offers an account, and the target covers neither its last digit nor the lowest price', async ({ page }) => {
+  for (const width of [360, 390, 412]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('about:blank'); await page.goto('/#/demo/headphones');
+    await page.evaluate(() => document.fonts.ready);
+    await expect(page.locator('.top').getByRole('link', { name: 'Sign up' })).toBeInViewport({ ratio: 1 });
+    const amount = page.getByLabel('Buy at or below'); await amount.fill('22,999');
+    expect(await amount.evaluate((box: HTMLInputElement) => box.scrollWidth - box.clientWidth), `${width}`).toBeLessThanOrEqual(0);
+    await page.goto('/#/home');
+    await expect(page.locator('.stage-handle')).toBeVisible();
+    const handle = (await page.locator('.stage-handle').boundingBox())!;
+    expect(handle.width, `${width}`).toBeLessThan(width * 0.45); expect(handle.height).toBeGreaterThanOrEqual(44);
+  }
+});
+test('an address typed without the # opens its page', async ({ page }) => {
+  for (const [typed, opened] of [['/demo', /\/#\/demo$/], ['/privacy', /\/#\/privacy$/], ['/dmeo', /\/#\/dmeo$/]] as const) { await page.goto(typed); await expect(page).toHaveURL(opened); await expect(page.locator('h1')).toBeVisible(); }
+  await expect(page.locator('h1')).toHaveText('Nothing here.');
 });
 test('pages for members ask for sign-in', async ({ page, baseURL }) => {
   await account(page, baseURL!, { signedIn: false });
@@ -119,6 +157,27 @@ test('member: the list says how far each price is and can be sorted', async ({ p
   await page.getByRole('button', { name: 'Lowest price' }).click();
   await expect(names.first()).toHaveText('EvoFox Katana S Mini');
   expect(state.calls).toEqual([]);
+});
+test('member: a price that only the PIN code has is shown with its date, on the list and on its page', async ({ page, baseURL }) => {
+  const state = await account(page, baseURL!), at = '2026-12-27T06:00:00Z';
+  state.items = [row(0, { pin: '700001', pin_price: { price: '3990.00', asin: 'B0GQTSHLLR', at }, pin_refused: false }), row(1, { price: '1500.00', target: '1599.00', pin: '700001', pin_price: null, pin_refused: true })];
+  await page.goto(secure + '/#/products');
+  await expect(page.locator('.strip .answer')).toHaveText(['Buy it.', 'Not yet.']);
+  await expect(page.locator('.strip-name').first()).toContainText('₹3,990 at PIN 700001 on 27 Dec, ₹109 below your target.');
+  await expect(page.locator('.strip-price').first()).toContainText('₹4,599'); // What everybody pays stays in its place.
+  await expect(page.locator('.strip-name').last()).toContainText('It has reached your target, but not at PIN 700001.');
+  await expect(page.locator('.board-line')).toContainText('It has reached your target, but not at PIN 700001.'); // Not an amount above it.
+  for (const address of ['', '/' + ids[0], '/' + ids[1]]) {
+    await page.goto(secure + '/#/products' + address);
+    for (const width of [1440, 768, 390, 320]) { await page.setViewportSize({ width, height: 844 }); await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0); }
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pin${address.slice(-1)}.png`, fullPage: true });
+  }
+  await expect(page.locator('.one-detail')).toHaveText('It has reached your target, but not at PIN 700001.');
+  await page.goto(`${secure}/#/products/${ids[0]}`);
+  await expect(page.locator('.one-answer')).toHaveText('Buy it.');
+  await expect(page.locator('.one-detail')).toHaveText('₹3,990 at PIN 700001 on 27 Dec, ₹109 below your target.');
+  await page.getByRole('slider').press('ArrowRight'); // For another target the PIN code has to be asked again.
+  await expect(page.locator('.one-answer')).toHaveText('Not yet.');
 });
 test('member: list, target, check now and Telegram', async ({ page, baseURL }) => {
   const state = await account(page, baseURL!);
@@ -473,7 +532,7 @@ test('home: the graph keeps its own scale, and the old price is told beside it',
   const graph = page.locator('.past svg');
   await expect(graph).toHaveAccessibleName(/Lowest ₹1,499, highest ₹1,799/);
   await expect(graph).not.toContainText('2,999');
-  await expect(page.getByText('Its old price of ₹2,999 is far above this whole graph.')).toBeVisible();
+  await expect(page.getByText('crossed out ₹2,999')).toBeVisible();
 });
 test('home: a PIN code typed there appears in the message', async ({ page }) => {
   await page.goto('/');
@@ -483,7 +542,7 @@ test('home: a PIN code typed there appears in the message', async ({ page }) => 
 test('phone: what to do next is on the first screen', async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 390, height: 664 });
   await page.goto('/');
-  await expect(page.locator('.hero').getByText('watches Amazon.in and Flipkart')).toBeInViewport();
+  await expect(page.locator('.hero').getByText('Price alerts for Amazon.in and Flipkart')).toBeInViewport();
   await expect(page.locator('.hero').getByRole('link', { name: 'Try the demo' })).toBeInViewport({ ratio: 1 });
   await account(page, baseURL!);
   await page.goto(secure + '/#/products/' + ids[1]);
@@ -638,7 +697,7 @@ for (const [screen, size] of [['pc', { width: 1512, height: 777 }], ['phone', { 
     const shot = async (name: string) => { if (process.env.SHOTS) { await page.evaluate(() => document.fonts.ready); await page.waitForTimeout(1200); await page.screenshot({ path: process.env.SHOTS + `/stranger-${name}-${screen}.png`, fullPage: true }); } };
     await page.setViewportSize(size);
     const state = await account(page, baseURL!, { signedIn: false, empty: true });
-    await page.goto(secure + '/'); await expect(page.locator('.hero-hint')).toHaveText(/^It costs ₹[\d,]+\. Your target is ₹[\d,]+\.$/);
+    await page.goto(secure + '/'); await expect(page.locator('.hero-hint')).toHaveText(/^(It costs ₹[\d,]+|It cost ₹[\d,]+ on \d+ [A-Z][a-z]+)\. Your target is ₹[\d,]+\.$/);
     await expect(page.locator('.steps li')).toHaveCount(3);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(size.width); await shot('1-home');
     await page.locator('.top').getByRole('link', { name: screen === 'pc' ? 'Create account' : 'Sign up' }).click();

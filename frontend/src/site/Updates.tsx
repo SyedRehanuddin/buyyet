@@ -32,12 +32,12 @@ export function Updates() {
   const ready = rows && (list || !demo) ? rows : null, known = new Map(list?.items.map(item => [item.id, item]));
   const head = <Header current="updates" demo={demo} />;
   if (!ready) return error ? <Scene title="No answer." words={<span role="alert">{error}</span>} tone="none" line="cut" head={head}><div className="actions"><button className="button" onClick={reload}>Try again</button></div></Scene> : <Waiting words="Loading the latest changes." head={head} />;
-  if (!ready.length) return <Scene title="Nothing new yet." words="No price has changed since you added your products. They are checked two to four times a day, and every change shows up here." tone="none" head={head}><div className="actions"><a className="button" href={base}>All products</a></div></Scene>;
+  if (!ready.length) return <Scene title="Nothing new yet." words={`No price has changed ${demo ? 'in the demo so far' : 'since you added your products'}. They are checked two to four times a day, and every change shows up here.`} tone="none" head={head}><div className="actions"><a className="button" href={base}>All products</a></div></Scene>;
   return <PlainPage demo={demo} current="updates" empty={days.size === 0}><div className="plain-head"><h1 tabIndex={-1} className="headline">What changed</h1>
     <div className="choices" role="group" aria-label="Show">{(Object.keys(filters) as Filter[]).map(name => <button key={name} aria-pressed={filter === name} onClick={() => setFilter(name)}>{filters[name]}</button>)}</div></div>
+      {sample && <p className="lead news-example">These changes and messages are examples, made up to show this page.</p>}
       {days.size === 0 && <section className="news-none"><h2>{none[filter][0]}</h2><p>{none[filter][1]}</p><div className="actions"><button className="button" onClick={() => setFilter('all')}>Show everything</button></div></section>}
       {[...days].map(([name, some]) => <section className="news" key={name}><h2>{name}</h2><ul>{some.map((row, index) => <li key={row.at + row.kind + index}>
         <NewsPhoto product={row.text === 'Your week' ? week : known.get(row.product_id ?? '')} whole={!demo} /><div><strong>{sentence(row)}</strong><span>{row.product_id ? <a href={`${base}/${row.product_id}`}>{shortName({ name: row.name, asin: '' })}</a> : row.name ?? 'A product you removed'}</span>{row.told && <span className="news-told">{sentence(row.told)}</span>}{!demo && (row.told ?? row).status === 'not-sent' && <a className="news-help" href="#/settings">Check that Telegram or email is still connected</a>}</div><time dateTime={row.at}>{clock(row.at)}</time></li>)}</ul></section>)}
-    {sample && <p className="small">These changes are a sample.</p>}
   </PlainPage>;
 }

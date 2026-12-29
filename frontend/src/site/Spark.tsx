@@ -48,6 +48,6 @@ export function Spark({ product, load, sample = false }: { product: Product; loa
       {line.now !== null && <span className="spark-now" style={{ top: line.now }} />}
       {line.stopped && <span className="spark-now spark-stopped" style={{ left: `calc(${line.stopped[0]}% - 5px)`, top: line.stopped[1] }} />}
     </span>
-    <span className="spark-words"><span>{sample ? 'Sample prices' : `Since ${day(points[0].checked_at)}`}</span> <span>{product.price === null && last !== undefined ? `Last price ${inr(last)}` : movement(product)}</span></span>
+    <span className="spark-words"><span>{sample ? 'Example prices' : `Since ${day(points[0].checked_at)}`}</span> <span>{product.price === null && last !== undefined ? `Last price ${inr(last)}` : movement(product)}</span></span>
   </span>;
 }

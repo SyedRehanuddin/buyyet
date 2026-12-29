@@ -107,7 +107,7 @@ class TrackerWatch(IdentityMixin, CreatedMixin, Base):
     target_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     # Price of the last target alert, so the same price is not announced twice.
     alerted_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
-    # General price at which the PIN check said "not at your address". Not asked again unless it falls further.
+    # General price at which the PIN check said "not at your address". Asked again when it falls further, and else about once a day.
     # One for each shop, because one can deliver there while the other does not.
     pin_rejected_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     flipkart_rejected_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))

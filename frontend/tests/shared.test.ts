@@ -5,7 +5,7 @@ import { bigWords, readShared, verdict } from '../src/site/SharedPage';
 
 const code = 'aB3dE5fG7hJ9kL1mN3pQ5r', id = '11111111-2222-4333-8444-555555555555';
 const good = { kind: 'low', days: 40, days_needed: 14, usual: '4799.00', lowest: '4299.00', highest: '4999.00', list_price_seen: true };
-const product = { asin: 'B0GQTSHLLR', name: 'Earbuds', image_url: null, price: '4599.00', list_price: null, available: true, rating: null, ratings_count: null, checked_at: '2026-12-23T16:14:44Z', lowest: '4299.00', highest: '4999.00' };
+const product = { asin: 'B0GQTSHLLR', name: 'Earbuds', image_url: null, price: '4599.00', list_price: null, available: true, rating: null, ratings_count: null, checked_at: new Date().toISOString(), lowest: '4299.00', highest: '4999.00' };
 const details = { checked_at: null, photos: [], features: [], specs: [], stars: null, bought: null, rank: null, seller: null, sellers: null, delivery: [], options: [], brand: null, path: [], good_price: good };
 const answer = (body: unknown, status = 200) => { const calls: [string, RequestInit][] = []; return { calls, transport: (async (path: string, init: RequestInit) => { calls.push([path, init]); return new Response(JSON.stringify(body), { status }); }) as typeof fetch }; };
 
@@ -32,6 +32,7 @@ describe('public page', () => {
     expect(['lowest', 'low', 'usual', 'high', 'early', 'none'].map(kind => seen({}, kind).tone)).toEqual(['buy', 'buy', 'wait', 'wait', 'none', 'none']);
     expect(seen({}, 'lowest').words).toBe('The lowest price in 40 days.');
     expect(seen({ available: false }).tone).toBe('none');
+    expect(seen({ checked_at: new Date(Date.now() - 40 * 3_600_000).toISOString() }, 'lowest')).toMatchObject({ tone: 'none', words: expect.stringMatching(/^This price is from /) });
     expect(seen({ checked_at: null }).words).toBe('The first price is on its way.');
     expect(bigWords({ ...product, price: null, available: false } as unknown as Product)).toBe('Sold out.');
   });

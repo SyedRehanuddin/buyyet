@@ -35,6 +35,7 @@ PAGES = Path(__file__).resolve().parents[2] / 'frontend' / 'dist'
 ID = '[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
 ALLOWED = [(set(methods.split()), re.compile(path)) for methods, path in (
     ('GET HEAD', r'/(?:health|favicon\.svg|manifest\.webmanifest|touch-icon\.png|cover\.png|icon-[a-z0-9-]{1,20}\.png|assets/[A-Za-z0-9._-]+)?'),
+    ('GET HEAD', r'/(?:robots\.txt|sitemap\.xml)'),
     ('GET', r'/api/browser/auth/csrf'),
     ('POST', r'/api/browser/auth/(?:register|login|logout)'),
     ('POST', r'/api/browser/auth/password/(?:forgot|reset)'),
@@ -66,6 +67,12 @@ ALLOWED = [(set(methods.split()), re.compile(path)) for methods, path in (
     ('GET', r'/api/tracker/cutouts/[0-9a-f]{22}\.webp'),
     ('POST', rf'/api/tracker/cutouts/(?:next|{ID})'),
 )]
+# The pages of the site have a # in their address, which people leave out when they type one. Every page of route.ts is here,
+# except the links in emails, which nobody types.
+TYPED = re.compile(r'(/(?:home|products|updates|bought|settings|login|register|forgot|demo|privacy|live|account|dashboard|watchlist|account/watchlist'
+                   r'|demo/updates|(?:products|demo)/[A-Za-z0-9-]{1,40}))/?')
+# Any other address that looks like a page gets one that says there is nothing. Files, the server's own addresses and odd ones get a short answer.
+LIKE_A_PAGE = re.compile(r'/(?!(?:api|assets|p)(?:/|$))[A-Za-z0-9_-]{1,80}(?:/[A-Za-z0-9_-]{1,80}){0,3}/?')
 LARGEST_BODY = 16 * 1024
 LARGEST_UPDATE = 256 * 1024  # Telegram repeats a refused message for hours, so even its longest must fit.
 LARGEST_CUTOUT = 360 * 1024  # A picture of 260 KB, written as text
@@ -85,8 +92,8 @@ class FrontDoor:
     this and Render does not promise it, so without the header a visitor has no address, instead of the
     one of Render's own server that everybody would share. The log says once which of the two is true.
     """
-    def __init__(self, app, page_headers, at_the_end=lambda: None):
-        self.app, self.page_headers, self.first, self.told, self.at_the_end = app, page_headers, None, set(), at_the_end
+    def __init__(self, app, page_headers, at_the_end=lambda: None, nothing=None):
+        self.app, self.page_headers, self.first, self.told, self.at_the_end, self.nothing = app, page_headers, None, set(), at_the_end, nothing
 
     def note(self, visitor):
         """Says it without any address. Two different visitors prove that they are told apart."""
@@ -122,6 +129,8 @@ class FrontDoor:
             if message['type'] == 'http.response.start':
                 present = {name.lower() for name, _ in message.get('headers', [])}
                 extra = [(name, value) for name, value in self.page_headers if name not in present]
+                if scope['path'].startswith(('/api/', '/p/')):  # Search engines may read these to show the home page, but never list them.
+                    extra.append((b'x-robots-tag', b'noindex'))
                 if b'cache-control' not in present:
                     kept = scope['path'].startswith('/assets/') and message['status'] == 200
                     extra.append((b'cache-control', b'public, max-age=31536000, immutable' if kept else b'no-cache'))
@@ -132,6 +141,11 @@ class FrontDoor:
             await JSONResponse({'detail': detail}, status)(scope, receive, send_safely)
 
         if not any(scope['method'] in methods and path.fullmatch(scope['path']) for methods, path in ALLOWED):
+            if scope['method'] in {'GET', 'HEAD'}:
+                if page := TYPED.fullmatch(scope['path'].lower()):  # Phones start with a capital. Only a page of this list, so the answer never leads to another site.
+                    return await Response(status_code=302, headers={'location': '/#' + page[1]})(scope, receive, send_safely)
+                if self.nothing is not None and LIKE_A_PAGE.fullmatch(scope['path']):
+                    return await Response(self.nothing, 404, media_type='text/html')(scope, receive, send_safely)
             return await refuse(404, 'Not found.')
         if scope['method'] in {'GET', 'HEAD'}:
             return await self.app(scope, receive, send_safely)
@@ -319,12 +333,23 @@ def switch_bot(environ, origin, key, client=http_client, wait=sleep, chats=tuple
 
 def with_preview(index, origin):
     """The start page with what LinkedIn, WhatsApp and others show for it. They need full addresses."""
-    title, words = 'BuyYet: name your price', 'Pick a product and a target. A message on Telegram or by email comes when the price gets there.'
+    title, words = 'BuyYet: price alerts for Amazon.in and Flipkart', 'Paste a link and name your price. A message on Telegram or by email comes when it gets there. Free for five products.'
     pairs = (('og:type', 'website'), ('og:site_name', 'BuyYet'), ('og:title', title), ('og:description', words),
              ('og:url', f'{origin}/'), ('og:image', f'{origin}/cover.png'), ('og:image:width', '1200'), ('og:image:height', '630'),
              ('og:image:alt', 'Name your price. A price line falls to its target.'))
     tags = ''.join(f'<meta property="{key}" content="{value}">' for key, value in pairs)
-    return index.replace('</head>', tags + '<meta name="twitter:card" content="summary_large_image"></head>', 1)
+    return index.replace('</head>', tags + f'<meta name="twitter:card" content="summary_large_image"><link rel="canonical" href="{origin}/"></head>', 1)
+
+
+def for_search_engines(origin):
+    """robots.txt and sitemap.xml. What comes after a # is no page of its own to them, so the home page is the only one to list.
+    Nothing is closed in robots.txt: they have to read the public product pages and the server's answers to see that those are not to be listed."""
+    routes = APIRouter()
+    robots = f'User-agent: *\nAllow: /\n\nSitemap: {origin}/sitemap.xml\n'
+    sitemap = f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>{origin}/</loc></url></urlset>\n'
+    routes.add_api_route('/robots.txt', lambda: Response(robots, media_type='text/plain'), methods=['GET', 'HEAD'], include_in_schema=False)
+    routes.add_api_route('/sitemap.xml', lambda: Response(sitemap, media_type='application/xml'), methods=['GET', 'HEAD'], include_in_schema=False)
+    return routes
 
 
 class Moved:
@@ -385,6 +410,7 @@ def create(environ=None, pages=PAGES):
     home = with_preview(index, origin.rstrip('/')) if origin else index
     router.add_api_route('/', lambda: Response(home, media_type='text/html'), methods=['GET', 'HEAD'])
     application.include_router(router)
+    application.include_router(for_search_engines(origin.rstrip('/')))
     application.include_router(audience.router)
     application.include_router(sharing.pages(index, engine, origin.rstrip('/')))
     mimetypes.add_type('image/webp', '.webp')  # Python 3.12 does not know it, and browsers refuse a picture sent as text.
@@ -392,4 +418,4 @@ def create(environ=None, pages=PAGES):
     application.state.stop_runs = Event()
     if runs.on:
         Thread(target=run_by_itself, args=(runs, application.state.stop_runs), daemon=True).start()
-    return FrontDoor(application, page_headers(index), save_visits)
+    return FrontDoor(application, page_headers(index), save_visits, index)

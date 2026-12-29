@@ -41,7 +41,7 @@ const cases: Case[] = [
   // This photo has a cut-out for the demo. In an account it must look like every other product.
   { name: 'Steel Water Bottle', price: '1000.00', target: '1000.00', image: '61wdrz1rzKL', history: 30, lowest: '100.00', highest: '1000.00' },
 ];
-const now = Date.parse('2026-12-23T10:00:00Z');
+const now = Date.now(); // A price of a few days ago would be too old for an answer.
 /** The code in the address of a public page. */
 const link = (n: number) => String(n).padStart(22, 'aB3');
 const row = (item: Case, n: number) => ({ id: uuid(n), asin: 'B0TEST' + String(n).padStart(4, '0'), url: '', name: item.name, image_url: item.image && `${photos}${item.image}.png`, cutout: cutout(item.image), price: item.price, list_price: item.list ?? null, available: item.available === undefined ? true : item.available,

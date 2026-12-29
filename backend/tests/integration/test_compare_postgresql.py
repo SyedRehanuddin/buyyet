@@ -10,7 +10,7 @@ from backend.app.tracker import limits, shops, showcase
 from backend.app.tracker.checker import Checker
 from backend.app.tracker.models import TrackerItem, TrackerShare, TrackerUsage, TrackerWatch
 from backend.tests.integration.test_telegram_bot_postgresql import chat, connect, items, world_run  # noqa: F401
-from backend.tests.integration.test_tracker_postgresql import ASIN, OTHER, PIN, world  # noqa: F401
+from backend.tests.integration.test_tracker_postgresql import ASIN, KEYS, OTHER, PIN, world  # noqa: F401
 
 pytestmark = pytest.mark.db_integration
 SHIRT = 'itm1234567890abc'
@@ -77,6 +77,17 @@ def test_what_cannot_be_joined(world, monkeypatch):  # noqa: F811
     assert find(shops.url(BLUE), other).status_code == 429
 
 
+def test_a_second_shop_that_could_not_be_read_is_not_counted_a_few_times_a_day(world, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(limits, 'COMPARE_PER_DAY', 1)
+    monkeypatch.delitem(KEYS, 'SERPAPI_API_KEY')
+    path = '/products/' + world.add().json()['id']; world.run()
+    find = lambda: world.call('POST', path + '/shops/find', json={'product': shops.url(PINK)}).status_code  # noqa: E731
+    world.internet.bright_works = False
+    assert [find() for _ in range(limits.GIVEN_BACK_PER_DAY)] == [502] * limits.GIVEN_BACK_PER_DAY
+    world.internet.bright_works = True
+    assert find() == 200
+
+
 def test_the_second_shop_costs_checks_but_no_place(world, monkeypatch):  # noqa: F811
     monkeypatch.setattr(limits, 'PRODUCTS_PER_USER', 2)
     path = start(world)
@@ -128,6 +139,17 @@ def test_one_target_for_both_shops_names_the_cheaper_one(world):  # noqa: F811
     assert world.internet.messages[2][1].startswith('Back in stock') and 'On Amazon: sold out' in world.internet.messages[2][1]
     shown = world.call('GET', '/updates').json()
     assert {row['shop'] for row in shown} == {'Amazon', 'Flipkart'} and {row['name'] for row in shown} == {'Test product'}
+
+
+def test_a_phone_only_the_fuller_reply_can_read_still_reaches_its_target(world):  # noqa: F811
+    """A backup price never starts an alert for a product at two shops, so without the fuller reply nobody was told."""
+    start(world, amazon=1000, flipkart=1100, target='950'); world.link()
+    world.run()  # Now the fuller reply is not due for three days.
+    world.internet.unclear = {ASIN}
+    world.internet.prices[ASIN] = 940
+    assert world.run()['failed'] == 0
+    (_, text), = world.internet.messages
+    assert '₹940.00' in text and 'Flipkart: ₹1,100.00' in text
 
 
 def test_a_price_that_does_not_count_for_the_pin_leaves_the_other_shop(world):  # noqa: F811

@@ -7,8 +7,17 @@ AMAZON_SHORT = re.compile(r'(?<![\w.@/-])(?:https?://)?amzn\.in/(?:d/)?[A-Za-z0-
 FLIPKART = re.compile(r'(?<![\w.@/-])(?:https?://)?(?:www\.|m\.|dl\.)?flipkart\.com/(?:[^\s?#]*/)?p/(itm[a-z0-9]{13})(?![A-Za-z0-9])', re.I)
 FLIPKART_SHORT = re.compile(r'(?<![\w.@/-])(?:https?://)?dl\.flipkart\.com/s/', re.I)
 VARIANT = re.compile(r'[?&;]pid=([A-Z0-9]{16})(?![A-Z0-9])', re.I)
+# A product code typed on its own. In a link any ten letters or digits are one, but here they can also be a word or a phone number.
+TYPED = re.compile('(?:B0|BT0)[A-Z0-9]+|[0-9]{9}[0-9X]')
 CODE = re.compile('[A-Z0-9]{10}|itm[a-z0-9]{13}(?:-[A-Z0-9]{16})?')
 OURS = re.compile(r'https://www\.(?:amazon\.in/dp/([A-Z0-9]{10})|flipkart\.com/product/p/(itm[a-z0-9]{13})(?:\?pid=([A-Z0-9]{16}))?)(?![A-Za-z0-9])')
+
+
+def is_typed_code(code):
+    """Amazon's own codes begin with B0, and a few with BT0. Books have the number that is printed on them, whose last digit is a check."""
+    if len(code) != 10 or not TYPED.fullmatch(code):
+        return False
+    return code[0] == 'B' or sum((10 - at) * (10 if digit == 'X' else int(digit)) for at, digit in enumerate(code)) % 11 == 0
 
 
 def is_flipkart(code):

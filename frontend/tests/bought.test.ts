@@ -43,9 +43,13 @@ describe('what was bought', () => {
 describe('a suggested target', () => {
   const good: GoodPrice = { kind: 'usual', days: 40, days_needed: 14, usual: 1000, lowest: 800, highest: 1200, list_price_seen: null, target: 900, target_days: 6 };
   it('is offered once, and not when it is the target already', () => {
-    expect(waitFor(null, good)).toEqual({ price: 900, words: 'It cost ₹900 or less on 6 of 40 days, so that is worth waiting for.' });
-    expect(waitFor(900, good)).toBeNull();
-    expect(waitFor(null, { ...good, target: null, target_days: null })).toBeNull();
+    const at = (target: number | null, sample = false) => ({ price: 1000, target, available: true, checked_at: new Date().toISOString(), sample });
+    expect(waitFor(at(null), good)).toEqual({ price: 900, words: 'It cost ₹900 or less on 6 of 40 days, so that is worth waiting for.' });
+    expect(waitFor(at(950, true), good)!.words).toBe('In this example it cost ₹900 or less on 6 of 40 days, so that is worth waiting for.');
+    expect(waitFor(at(900), good)).toBeNull();
+    expect(waitFor(at(null), { ...good, target: null, target_days: null })).toBeNull();
+    // The page says "Buy it", so nothing on it says to wait.
+    expect(waitFor(at(1000), good)).toEqual({ price: 900, words: 'It cost ₹900 or less on 6 of 40 days.' });
   });
 });
 describe('what buyers write', () => {

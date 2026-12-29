@@ -49,6 +49,27 @@ describe('same-origin cookie transport', () => {
     expect(JSON.parse(String(seen[1].init.body))).toEqual(credentials);
     expect(new Headers(seen[1].init.headers).get('Content-Type')).toBe('application/json');
   });
+  it.each([0, 1, 2, 3])('changes the password while the page asks whether Telegram is connected (%s answers later)', async wait => {
+    // The page asks every five seconds. Each write has to keep its own proof, whatever the other one does at that moment.
+    const proofs: [string, string | null][] = [];
+    let made = 0;
+    const transport: typeof fetch = async (path, init) => {
+      const proof = new Headers(init?.headers).get('X-CSRF-Token');
+      if (init?.method === 'POST') proofs.push([String(path), proof]);
+      await new Promise(resolve => setTimeout(resolve, String(path).includes('telegram') ? 0 : 2));
+      if (path === '/api/browser/auth/csrf') return json({ csrf_token: `proof-${++made}` });
+      if (path === '/api/auth/me') return json(account);
+      return path === '/api/tracker/telegram/confirm' ? json({ linked: false }) : new Response(null, { status: 204 });
+    };
+    const client = createBrowserAuthClient({ transport, origin: () => 'https://localhost:5173' });
+    const change = client.securityAction({ kind: 'change-password', current_password: 'the old passphrase', new_password: 'the new passphrase' }, account.id);
+    await new Promise(resolve => setTimeout(resolve, wait * 2));
+    const [changed, linked] = await Promise.all([change, client.tracker.telegramConfirm()]);
+    expect([changed, linked]).toEqual([{ signedOut: true }, false]);
+    expect(proofs).toHaveLength(2);
+    expect(new Set(proofs.map(([, proof]) => proof)).size).toBe(2);
+    expect(proofs.every(([, proof]) => proof?.startsWith('proof-'))).toBe(true);
+  });
   it('creates an account without silently performing login', async () => {
     const { client, seen } = fixture([csrf(), json(account, 201)]);
     expect(await client.register(credentials)).toEqual(account);

@@ -23,6 +23,11 @@ def found(prices=(4999, 4599), *, name='OnePlus Nord Buds 4 Pro', kind='low', av
         details=Details(good_price=GoodPrice(kind=kind, days=20, days_needed=14, usual=None, lowest=None, highest=None, list_price_seen=None)))
 
 
+@pytest.fixture(autouse=True)
+def today(monkeypatch):
+    monkeypatch.setattr(sharing.cards, 'utc_now', lambda: NOW + timedelta(hours=1))
+
+
 def draw(it):
     return poster.draw(it.product.name or '', sharing.headline(it.product), *sharing.verdict(it.product, it.details.good_price),
                        it.product.checked_at, tuple((p.checked_at, p.price) for p in it.points))
@@ -46,6 +51,11 @@ def test_a_name_cannot_leave_its_tag():
     (found((4999, None), available=False, kind='none'), 'none', 'Sold out'), (found((), checked=False, kind='none'), 'none', 'No price yet')])
 def test_colour_and_headline(it, tone, words):
     assert sharing.verdict(it.product, it.details.good_price)[0] == tone and sharing.headline(it.product) == words
+
+
+def test_a_price_too_old_to_trust_is_not_called_a_good_one(monkeypatch):
+    monkeypatch.setattr(sharing.cards, 'utc_now', lambda: NOW + timedelta(days=12))
+    assert sharing.verdict(found(kind='lowest').product, found(kind='lowest').details.good_price) == ('none', 'This price is from 24 Dec, so it can be another one now.')
 
 
 @pytest.mark.parametrize('it', [found(), found(()), found((None, None), available=False), found((9,)), found((100, 100, 100)),

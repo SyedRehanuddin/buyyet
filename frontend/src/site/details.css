@@ -1,6 +1,7 @@
 /* The full product page and the Updates page. The look comes from site.css. */
 .worth { padding-block: clamp(72px, 9vw, 140px) 0; }
 .worth-words { margin-top: 26px; font-size: clamp(2.778rem, 8.8vw, 7.889rem); line-height: .95; text-wrap: balance; }
+.worth-example { margin-top: 14px; color: var(--soft); }
 .worth-detail { display: grid; gap: 10px; max-width: 36em; margin-top: 24px; font-size: 1.111rem; }
 .worth-days { margin-top: 40px; } .worth-days progress { display: block; appearance: none; width: 100%; height: 8px; border: 0; background: var(--line); }
 .worth-days ::-webkit-progress-bar { background: var(--line); } .worth-days ::-webkit-progress-value { background: var(--text); } .worth-days ::-moz-progress-bar { background: var(--text); }
@@ -27,6 +28,9 @@
 .gallery-small button[aria-pressed='true'] { box-shadow: 0 0 0 3px var(--page), 0 0 0 6px var(--text); }
 .gallery-small img { display: block; width: 100%; height: 100%; border-radius: 8px; object-fit: contain; }
 @media (max-width: 560px) { .gallery-small { display: grid; grid-template-columns: repeat(5, minmax(0, 68px)); gap: 10px; } .gallery-small li { width: auto; } }
+/* Photos stay as the shop sends them. Only one without any background gets a card on the dark page, where a black product would
+   vanish. The card is grey enough to show a white product too, and can't be seen behind a photo with its own background. */
+:root[data-theme='dark'] .gallery .clear { background: var(--none); }
 .full-name { margin-top: 10px; color: var(--soft); } .full-words ul { display: grid; gap: 14px; margin-top: 22px; }
 .full-about { margin-top: 18px; overflow-wrap: anywhere; }
 .full-alone .full-words { display: grid; gap: 44px; } .full-alone .gallery-stand { max-height: max(320px, 56svh); }

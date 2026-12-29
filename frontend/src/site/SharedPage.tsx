@@ -3,8 +3,8 @@ import { AuthError } from '../lib/browser-auth';
 import { shared, shopOf, type GoodPrice, type Product, type Shared } from '../lib/tracker';
 import { Compare } from './Compare';
 import { verdict as compared } from './two-shops';
-import { ago, inr, shortName, type Tone } from './answer';
-import { homeProducts } from './demo-data';
+import { ago, day, inr, outdated, shortName, type Tone } from './answer';
+import { demoProducts } from './demo-data';
 import { FullDetails, GoodPriceSection } from './Details';
 import { Account, Footer, Mark, Scene, useMember, Waiting } from './Frame';
 import { Field, Ground, lean, Photo } from './parts';
@@ -13,9 +13,11 @@ import { Trace } from './Stage';
 import './shared.css';
 
 /** The server says the same in the preview picture (backend/app/tracker/sharing.py). Green is a good price, yellow is no reason to hurry. */
-export function verdict({ checked_at, available, price }: Product, { kind, days }: GoodPrice): { tone: Tone; words: string } {
+export function verdict(product: Product, { kind, days }: GoodPrice): { tone: Tone; words: string } {
+  const { checked_at, available, price } = product;
   if (checked_at === null) return { tone: 'none', words: 'The first price is on its way.' };
   if (!available || price === null || kind === 'none') return { tone: 'none', words: 'There is no price right now.' };
+  if (outdated(product)) return { tone: 'none', words: `This price is from ${day(checked_at)}, so it can be another one now.` };
   if (kind === 'early') return { tone: 'none', words: 'Too early to say if that is a good price.' };
   if (kind === 'lowest') return { tone: 'buy', words: `The lowest price in ${days} days.` };
   if (kind === 'low') return { tone: 'buy', words: 'Less than it usually costs.' };
@@ -58,7 +60,7 @@ function Open({ found: { product, points, details, lines } }: { found: Shared })
     {points.length > 1 && <section className="past wrap"><h2>Price history</h2><PriceGraph points={points} lines={lines} target={null} name={name} /></section>}
     {product.checked_at !== null && <div className="shared-worth"><GoodPriceSection product={product} found={details} /></div>}
     {details.checked_at && <FullDetails product={product} found={details} />}
-    <section className="last field" data-tone="buy"><h2>Name<br />your price.</h2><Photo product={homeProducts[0]} morph={false} /><p>BuyYet checks the price two to four times a day, and messages you when it reaches the amount you want to pay.</p><div className="actions">{member ? <a className="button" href="/#/products">Open my products</a> : <><a className="button" href="/#/register">Create a free account</a><a className="button button-line" href="/#/demo">Try the demo</a></>}</div></section>
+    <section className="last field" data-tone="buy"><h2>Name<br />your price.</h2><Photo product={demoProducts[0]} morph={false} /><p>BuyYet checks the price two to four times a day, and messages you when it reaches the amount you want to pay.</p><div className="actions">{member ? <a className="button" href="/#/products">Open my products</a> : <><a className="button" href="/#/register">Create a free account</a><a className="button button-line" href="/#/demo">Try the demo</a></>}</div></section>
     <Footer />
   </>;
 }

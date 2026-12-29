@@ -72,12 +72,30 @@ describe('browser account state', () => {
     resolve(json(account)); await read;
     expect(session.getSnapshot()).toMatchObject({ status: 'anonymous', account: null });
   });
-  it('clears identity on a failed session check and permits an explicit new check', async () => {
-    const { session } = setup([csrf(), json(account), new Error('private'), csrf(), json(account)]);
-    await session.refresh(); await session.refresh();
+  it('says that nobody answered when the first check fails, and permits an explicit new check', async () => {
+    const { session } = setup([new Error('private'), csrf(), json(account)]);
+    await session.refresh();
     expect(session.getSnapshot()).toMatchObject({ status: 'unavailable', account: null });
     await session.refresh();
     expect(session.getSnapshot().account).toEqual(account);
+  });
+  it.each([['no connection', new Error('private')], ['a sleeping server', json({}, 502)], ['too many checks', json({}, 429)], ['a page of somebody else', new Response('<html>')]])('keeps the page through one check with %s', async (_, answer) => {
+    const { session } = setup([csrf(), json(account), answer, csrf(), json(account)]);
+    const pages: string[] = [];
+    await session.refresh();
+    session.subscribe(() => pages.push(session.getSnapshot().status));
+    await session.refresh();
+    expect(session.getSnapshot()).toMatchObject({ status: 'authenticated', account, checking: false, needsCheck: false, error: null });
+    await session.refresh();
+    expect(new Set(pages)).toEqual(new Set(['authenticated'])); // Any other one would replace the form and what is typed in it.
+  });
+  it('still signs out when the server says so, and after a notice from another tab', async () => {
+    const { session } = setup([csrf(), json(account), new Error('offline'), csrf(), json({}, 401), csrf(), json(account), new Error('offline')]);
+    await session.refresh(); await session.refresh(); await session.refresh();
+    expect(session.getSnapshot()).toMatchObject({ status: 'anonymous', account: null, notice: 'You have been signed out. Sign in again.' });
+    await session.refresh();
+    await session.sessionChanged(); // It can be another account now, so nothing of the old one stays.
+    expect(session.getSnapshot()).toMatchObject({ status: 'unavailable', account: null });
   });
   it('does not retry an uncertain login and requires a session check before another attempt', async () => {
     const { session, paths } = setup([csrf(), new Error('connection lost')]);

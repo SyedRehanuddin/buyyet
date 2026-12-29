@@ -4,7 +4,7 @@ because the work needs 7 GB of memory and this server has half of one.
 The machine asks which photos are new and brings back a picture, or says why it refused its own result
 (cutout_routes.py). Until a picture is here, the pages show the shop's whole photo.
 
-GitHub looks for new photos every two hours, and often later than that. With GITHUB_START_KEY the site asks it to
+GitHub looks for new photos by itself only once a day. With GITHUB_START_KEY the site asks it to
 start as soon as a new photo is known. That key belongs to one repository and can only start and stop its workflows.
 """
 import base64

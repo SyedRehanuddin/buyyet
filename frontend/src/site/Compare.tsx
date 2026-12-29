@@ -56,11 +56,11 @@ function Shop({ product, shop, best, fixed }: { product: Product; shop: AtShop; 
 }
 /** Both prices of a product that is followed at two shops. */
 function Both({ product, lines, fixed, sample, fresh }: { product: Product; lines: Line[]; fixed: boolean; sample: boolean; fresh: boolean }) {
-  const { words, detail, best } = verdict(product.shops), before = usually(lines), title = useRef<HTMLHeadingElement>(null);
+  const { words, detail, best } = verdict(product.shops), before = usually(lines, sample), title = useRef<HTMLHeadingElement>(null);
   // Just joined: the answer is what the person was waiting for.
   useEffect(() => { if (fresh) title.current?.focus(); }, [fresh]);
   return <section className={'compare wrap' + (fresh ? ' compare-new' : '')} aria-labelledby="compare-title"><h2 id="compare-title" ref={title} tabIndex={-1}>{product.shops.map(shop => shopOf(shop.asin)).join(' or ')}?</h2>
-    <p className="worth-words">{words}</p><div className="worth-detail"><p>{detail}</p>{before && <p>{before}{sample && ' That history is a sample.'}</p>}</div>
+    <p className="worth-words">{words}</p><div className="worth-detail"><p>{detail}</p>{before && <p>{before}</p>}</div>
     <ul className="both">{product.shops.map(shop => <Shop key={shop.asin} product={product} shop={shop} best={shop.asin === best} fixed={fixed} />)}</ul>
     <p className="small">Delivery charges, coupons and bank offers are not included.</p></section>;
 }

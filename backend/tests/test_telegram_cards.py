@@ -17,10 +17,15 @@ from backend.app.tracker.routes import product_code
 NOW = datetime(2026, 12, 24, 0, 5, tzinfo=UTC)
 
 
+@pytest.fixture(autouse=True)
+def today(monkeypatch):
+    monkeypatch.setattr(cards, 'utc_now', lambda: NOW + timedelta(hours=1))
+
+
 def product(**more):
     return SimpleNamespace(**{'id': uuid4(), 'shops': [], 'asin': 'B0TESTAAA1', 'url': 'https://www.amazon.in/dp/B0TESTAAA1', 'name': 'Buds 4 Pro | 55dB',
         'image_url': None, 'price': D('4599'), 'list_price': None, 'available': True, 'rating': None, 'checked_at': NOW, 'failed_checks': 0,
-        'lowest': D('4599'), 'highest': D('4599'), 'pin': None, 'target': D('4099'), 'paused': False, 'wrong_link': False} | more)
+        'lowest': D('4599'), 'highest': D('4599'), 'pin': None, 'target': D('4099'), 'paused': False, 'wrong_link': False, 'pin_price': None, 'pin_refused': False} | more)
 
 
 def test_amounts_are_written_the_indian_way():
@@ -48,6 +53,25 @@ def test_a_product_is_found_in_any_of_its_links(text):
 def test_other_addresses_are_not_products(text):
     with pytest.raises(AuthFailure):
         product_code(text)
+
+
+def test_a_price_at_the_pin_answers_like_the_message_did():
+    there = SimpleNamespace(price=D('3990'), asin='B0TESTAAA1', at=NOW)
+    p = product(pin='700001', pin_price=there)
+    assert cards.answer(p) == ('buy', 'Buy it.', '₹3,990 at PIN 700001 on 24 Dec, ₹109 below your target.')
+    assert '₹3,990 at PIN 700001' in cards.product(p).text and '<b>₹4,599</b>. ₹3,990 at PIN' in cards.in_list(p)
+    assert cards.closeness(p) < cards.closeness(product(price=D('4100')))
+    two = product(pin='700001', pin_price=there, shops=[SimpleNamespace(asin=code, url='https://x', price=D('4599'), available=True, checked_at=NOW) for code in ('B0TESTAAA1', 'itm1-P')])
+    assert 'PIN 700001 from Amazon on 24 Dec' in cards.answer(two)[2]
+    cheap = product(price=D('4000'), pin='700001', pin_price=there)  # Everybody's price is at the target too.
+    assert cards.answer(cheap)[2] == 'It is ₹99 below your target.' and '₹3,990 at PIN 700001 on 24 Dec' in cards.product(cheap).text
+
+
+def test_a_target_that_is_not_reached_at_the_pin_is_no_reason_to_buy():
+    p = product(price=D('4000'), pin='700001', pin_refused=True)
+    assert cards.answer(p) == ('wait', 'Not yet.', 'It has reached your target, but not at PIN 700001.')
+    assert cards.closeness(product(price=D('4000'))) < cards.closeness(p) < cards.closeness(product(price=D('4200')))
+    assert not cards.to_buy('₹4,000. ₹99 below your target. ' + cards.NOT_THERE.format('700001'))
 
 
 @pytest.mark.parametrize('more, words', [({}, 'Not yet.'), ({'price': D('4200')}, 'Almost.'), ({'price': D('4099')}, 'Buy it.'), ({'target': None}, 'Your call.'),
@@ -108,6 +132,34 @@ def test_the_shops_crossed_out_price_is_not_shown():
 
 def test_targets_far_below_every_price_are_not_offered():
     assert '20% less' not in str(pressed(cards.target(product(), good()))) and '20% less' in str(pressed(cards.target(product())))
+
+
+def test_a_price_too_old_to_trust_never_says_buy_it():
+    old = product(price=D('4000'), failed_checks=9, checked_at=NOW - timedelta(days=12))
+    card, listed = cards.product(old), cards.products([old, product()], 5)
+    assert 'Old price.' in card.text and 'This price is from 12 Dec.' in card.text and 'Buy it' not in card.text and '🟢' not in card.text
+    assert 'Buy it' not in listed.text and '₹4,000</b> on 12 Dec' in listed.text and 'Nothing to buy today.' in listed.text
+    assert cards.closeness(product()) < cards.closeness(old) == 2
+    assert cards.answer(product(price=D('4000'), failed_checks=2, checked_at=NOW - timedelta(hours=34)))[1] == 'Buy it.'  # A few missed checks
+    assert cards.answer(product(available=False, checked_at=NOW - timedelta(days=12)))[1:] == ('Sold out.', 'It was sold out on 12 Dec.')
+
+
+@pytest.mark.parametrize('code', ['b0cx5b4n1n', 'B000GAYQJ0', 'BT00DC6QU4', '0143454218', '043942089X', '043942089x',
+    'itmfb2d6b6ac46c9', 'itmfb2d6b6ac46c9-ACCHH98VEHBAHRYH'])
+def test_real_codes_can_be_typed_alone(code):
+    assert product_code(code) == (code if code.startswith('itm') else code.upper())
+
+
+@pytest.mark.parametrize('code', ['HEADPHONES', '0143454218', '9876543210', 'B0ABCDEFGH'])
+def test_any_code_in_a_link_is_a_product(code):
+    assert product_code(f'https://www.amazon.in/dp/{code}') == code
+
+
+@pytest.mark.parametrize('text', ['headphones', 'HEADPHONES', 'smartwatch', 'basketball', 'boat450pro', 'iphone16pr', '9876543211', '0000000001', 'itmabc'])
+def test_words_and_numbers_are_no_products(text):
+    with pytest.raises(AuthFailure) as refused:
+        product_code(text)
+    assert refused.value.status == 422 and 'copy its address' in refused.value.detail
 
 
 def test_a_list_names_each_product_once_with_its_number():

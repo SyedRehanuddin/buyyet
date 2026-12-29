@@ -4,9 +4,10 @@ from html import escape
 from .database.base import utc_now
 from .tracker import limits
 from .tracker.chart import INK, TONES
-from .tracker.providers import CheckFailed, request_json
+from .tracker.providers import Away, CheckFailed, Refused, request_json
 
 BREVO = 'https://api.brevo.com/v3/smtp/email'
+ARRIVED = 'https://api.brevo.com/v3/smtp/statistics/events'
 # Mail apps drop web fonts and style sheets. Everything is a table with its style on it, which even old Outlook can draw,
 # and the big letters use a heavy font that the device has: Windows and Mac, then iPhone, then Android. Each is heavy by
 # itself, so nothing may ask for bold: that smears them.
@@ -53,16 +54,47 @@ def button(words, address):
             f'{escape(words)}</a></td></tr></table>')
 
 
-def post(session_scope, client, keys, to, subject, html, uses=(), origin=''):
-    """Send one finished email. `uses` are smaller daily limits, as (name, limit), that it counts against too."""
+def post(session_scope, client, keys, to, subject, html, uses=(), origin='', *, once=None):
+    """Send one finished email. `uses` are smaller daily limits, as (name, limit), that it counts against too.
+    once: the id of an email that is sent again later when this try fails. So it uses up nothing while Brevo is away, and
+    carries its id, by which Brevo refuses a second one within half an hour and arrived() finds it after that."""
     day = f'{utc_now():%Y-%m-%d}'
+    counted = [(f'{name}:{day}', limit) for name, limit in (*uses, ('mail', limits.MAILS_PER_DAY_ALL))]
     with session_scope() as session:  # Saved before sending, so a crash can never overspend.
-        if not all(limits.take(session, f'{name}:{day}', limit) for name, limit in (*uses, ('mail', limits.MAILS_PER_DAY_ALL))):
+        if not all(limits.take(session, name, limit) for name, limit in counted):
             session.rollback()
             raise NoneLeft('Today\'s free emails are used up')
-    request_json('Brevo', client, 'POST', BREVO, timeout=20, headers={'api-key': keys['BREVO_API_KEY']}, json={
-        'sender': {'name': 'BuyYet', 'email': keys['MAIL_FROM']}, 'to': [{'email': to}],
-        'subject': subject, 'htmlContent': page(html, origin)})
+    letter = {'sender': {'name': 'BuyYet', 'email': keys['MAIL_FROM']}, 'to': [{'email': to}], 'subject': subject, 'htmlContent': page(html, origin)}
+    named = {'headers': {'idempotencyKey': str(once)}, 'tags': [str(once)]} if once else {}
+
+    def deliver(**more):
+        request_json('Brevo', client, 'POST', BREVO, timeout=20, headers={'api-key': keys['BREVO_API_KEY']}, json=letter | more)
+    try:
+        try:
+            deliver(**named)
+        except Refused as error:
+            if not once:
+                raise
+            if 'duplicate_' not in error.answer:  # With that answer Brevo has this one already. With any other nothing was sent,
+                deliver()                         # and should the id ever be the reason, the email matters more.
+    except Away:
+        if once:
+            with session_scope() as session:
+                for name, _ in counted:
+                    limits.give_back(session, name)
+        raise
+
+
+def arrived(client, keys, to, once):
+    """Whether Brevo has taken this email before, although no answer came. False also when Brevo does not say. Raises Away."""
+    try:
+        _, found = request_json('Brevo', client, 'GET', ARRIVED, timeout=20, headers={'api-key': keys['BREVO_API_KEY']},
+                                params={'email': to, 'event': 'requests', 'days': 5, 'limit': 500})
+        return any(str(once) in str(event.get('tag')) for event in found.get('events') or ())
+    except Away:
+        raise
+    except (CheckFailed, AttributeError):
+        return False
 
 
 def send(session_scope, client, keys, to, subject, lines, link=None, uses=(), origin='', tone='wait'):

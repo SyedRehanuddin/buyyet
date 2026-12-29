@@ -36,6 +36,8 @@ describe('two histories', () => {
     expect(usually([line(amazon, [5, 5, 5]), line(flipkart, [4, 4, 4])])).toBe('');
     expect(usually([line(amazon, [5, 5, 5, 5, 5]), line(flipkart, [4, 4, 4, 4, 4])])).toBe('In 4 days of checks, Flipkart was almost always the cheaper one.');
     expect(usually([line(amazon, [5, 5, 5, 3, 5]), line(flipkart, [4, 4, 4, 4, 4])])).toMatch(/Flipkart was usually/);
+    // An example history was never checked.
+    expect(usually([line(amazon, [5, 5, 5, 5, 5]), line(flipkart, [4, 4, 4, 4, 4])], true)).toBe('In this example history, Flipkart was almost always the cheaper one.');
     expect(usually([line(amazon, [5, 5, 3, 3, 5]), line(flipkart, [4, 4, 4, 4, 4])])).toMatch(/took turns/);
     expect(usually([line(amazon, [4, 4, 4, 5, 5]), line(flipkart, [4, 4, 4, 4, 4])])).toMatch(/mostly asked the same/);
     expect(usually([line(amazon, [null, null, 5, 5, 5]), line(flipkart, [4, 4, 4, 4, 4])])).toBe('');

@@ -35,8 +35,8 @@ export function priceAt({ points }: Line, at: number): number | null | undefined
   while (low < high) { const middle = (low + high) >> 1; if (Date.parse(points[middle].checked_at) <= at) low = middle + 1; else high = middle; }
   return low ? points[low - 1].price : undefined;
 }
-/** Which shop was the cheaper one before today, by time and not by number of checks. Empty until there are three days with both prices. */
-export function usually(lines: Line[]): string {
+/** Which shop was the cheaper one before today, by time and not by number of checks. Empty until there are three days with both prices. An example history speaks of no checks. */
+export function usually(lines: Line[], sample = false): string {
   if (lines.length !== 2) return '';
   const times = [...new Set(lines.flatMap(line => line.points.map(point => Date.parse(point.checked_at))))].sort((a, b) => a - b), time = [0, 0];
   let both = 0;
@@ -48,9 +48,9 @@ export function usually(lines: Line[]): string {
   }
   const days = Math.round(both / DAY);
   if (days < 3) return '';
-  const lead = time[0] >= time[1] ? 0 : 1, name = shopOf(lines[lead].asin), part = time[lead] / both;
-  if (1 - (time[0] + time[1]) / both >= 0.5) return `In ${days} days of checks, they mostly asked the same.`;
-  return part >= 0.95 ? `In ${days} days of checks, ${name} was almost always the cheaper one.` : part >= 0.6 ? `In ${days} days of checks, ${name} was usually the cheaper one.` : `In ${days} days of checks, they took turns being the cheaper one.`;
+  const seen = sample ? 'In this example history' : `In ${days} days of checks`, lead = time[0] >= time[1] ? 0 : 1, name = shopOf(lines[lead].asin), part = time[lead] / both;
+  if (1 - (time[0] + time[1]) / both >= 0.5) return `${seen}, they mostly asked the same.`;
+  return part >= 0.95 ? `${seen}, ${name} was almost always the cheaper one.` : part >= 0.6 ? `${seen}, ${name} was usually the cheaper one.` : `${seen}, they took turns being the cheaper one.`;
 }
 /** " at Flipkart", or nothing while there is only one shop. */
 export const atShop = ({ asin, shops }: Pick<Product, 'asin' | 'shops'>) => shops.length ? ` at ${shopOf(asin)}` : '';

@@ -26,14 +26,21 @@ WITH_MAIL = KEYS | {'BREVO_API_KEY': 'b', 'MAIL_FROM': 'site@example.com'}
 class Post(Internet):
     def __init__(self):
         super().__init__()
-        self.mails, self.mail_works = [], True
+        self.mails, self.mail_works, self.recent = [], True, set()
 
     def __call__(self, request):
         if request.url.host != 'api.brevo.com':
             return super().__call__(request)
         if not self.mail_works:
             return httpx2.Response(500, json={})
-        self.mails.append(json.loads(request.content))
+        if request.method == 'GET':  # What it has taken, by the tags of those emails.
+            return httpx2.Response(200, json={'events': [{'event': 'requests', 'tag': tag} for sent in self.mails for tag in sent.get('tags', ())]})
+        sent = json.loads(request.content)
+        key = sent.get('headers', {}).get('idempotencyKey')
+        if key and key in self.recent:
+            return httpx2.Response(400, json={'code': 'duplicate_parameter', 'message': 'used in the last 30 minutes'})
+        self.recent.add(key)
+        self.mails.append(sent)
         return httpx2.Response(201, json={'messageId': '<1>'})
 
 
@@ -127,6 +134,27 @@ def test_telegram_and_email_do_not_wait_for_each_other(box):
     result = box.run()
     assert (result['alerts_sent'], result['emails_sent']) == (0, 1)
     assert next(u for u in box.world.call('GET', '/updates').json() if u['kind'] == 'alert')['by'] == ['telegram', 'email']
+
+
+def test_connecting_telegram_does_not_repeat_what_came_by_email(box):
+    world = box.world
+    world.add(target='1000'); box.turn_on()
+    assert box.run()['emails_sent'] == 1
+    world.link()
+    assert box.run()['alerts_sent'] == 0 and world.internet.messages == []
+    (row,) = [u for u in world.call('GET', '/updates').json() if u['kind'] == 'alert']
+    assert (row['status'], row['by']) == ('sent', ['email'])
+    world.internet.price = 900  # Something new goes both ways.
+    result = box.run()
+    assert (result['alerts_sent'], result['emails_sent']) == (1, 1)
+
+
+def test_connecting_telegram_brings_what_email_could_not_deliver(box):
+    world = box.world
+    world.add(target='1000'); box.turn_on()
+    box.post.mail_works = False
+    box.run(); world.link()
+    assert box.run()['alerts_sent'] == 1 and len(world.internet.messages) == 1
 
 
 def test_check_now_emails_too(box):

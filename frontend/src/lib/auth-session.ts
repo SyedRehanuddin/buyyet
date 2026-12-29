@@ -1,4 +1,4 @@
-import { AuthError, type AccountResponse, type createBrowserAuthClient, type Credentials } from './browser-auth';
+import { AuthError, type AccountResponse, type AuthErrorKind, type createBrowserAuthClient, type Credentials } from './browser-auth';
 import type { AccountSecurityAction } from './account-security';
 
 export interface AuthSnapshot {
@@ -11,6 +11,7 @@ export interface AuthSnapshot {
   error: AuthError | null;
   retryAt: number;
 }
+const NO_ANSWER: AuthErrorKind[] = ['unavailable', 'invalid-response', 'rate-limited'];
 export function createAuthSession(client: ReturnType<typeof createBrowserAuthClient>) {
   let state: AuthSnapshot = { status: 'checking', account: null, busy: false, checking: false, needsCheck: false, notice: '', error: null, retryAt: 0 };
   const listeners = new Set<() => void>();
@@ -35,6 +36,8 @@ export function createAuthSession(client: ReturnType<typeof createBrowserAuthCli
         update({ status: 'anonymous', account: null, error: null, needsCheck: false, ...(recognizedSession ? { notice: 'You have been signed out. Sign in again.' } : {}) });
         recognizedSession = false;
       }
+      // No answer says nothing about the sign-in, so the page and what is typed on it stay. The next check asks again.
+      else if (state.status === 'authenticated' && NO_ANSWER.includes(failure.kind)) return;
       else update({ status: 'unavailable', account: null, error: failure, needsCheck: true });
     } finally {
       if (current === generation) { check = null; update({ checking: false }); }

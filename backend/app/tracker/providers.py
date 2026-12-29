@@ -2,8 +2,10 @@
 
 Which one is asked, in this order (see Checker.read and Checker.confirm):
   The first look at a new product, while somebody waits: Scrape.do (Amazon) or SerpApi (Flipkart), then Bright Data.
-  Every other check: Bright Data. For some products its everyday reply has no price, so the fuller one is asked. When it has no answer: Scrape.do or SerpApi, and their price alone never starts an alert.
+  Every other check: Bright Data. For some products its everyday reply has no price, so the fuller one is asked.
+    When it has no answer: Scrape.do or SerpApi, and their price alone never starts an alert.
   A PIN code before an alert: Scrape.do, then Clair, then Amazon Scraper API (ASA) for Amazon, SerpApi for Flipkart.
+    With no alert due, but the price near the target, about once a day: only Scrape.do or SerpApi.
 Clair and ASA have credit that never comes back, so they are only used for alerts. Error messages never hold a key.
 """
 from dataclasses import dataclass, field, replace
@@ -42,6 +44,10 @@ class NoPrice(CheckFailed):
 
 class WrongLink(CheckFailed):
     """The link itself is the problem, so the same try again does not help. The message says what does."""
+
+
+class Away(CheckFailed):
+    """The service took no request at all, so nothing happened and the same one can be sent again later."""
 
 
 class Refused(CheckFailed):
@@ -84,12 +90,16 @@ def request_json(service, client, method, url, **options):
         response = client.request(method, url, **options)
     except httpx2.HTTPError as error:
         # The original error can contain the address, and some addresses contain a key.
-        raise CheckFailed(f'{service} could not be reached ({type(error).__name__})') from None
+        # After any other error the request may have arrived, and only its answer was lost.
+        away = isinstance(error, (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout))
+        raise (Away if away else CheckFailed)(f'{service} could not be reached ({type(error).__name__})') from None
     if response.status_code not in (200, 201, 202):
-        reason = {401: 'did not accept the key', 403: 'did not accept the key', 404: 'has no such product',
+        reason = {401: 'did not accept the key', 403: 'did not accept the key', 404: 'has no such product', 402: 'has no credit left',
                   429: 'has no credit left or is getting requests too fast'}.get(response.status_code)
         message = f'{service} {reason or f"answered with error {response.status_code}"}'
-        raise Refused(message, response.text[:500]) if response.status_code == 400 else CheckFailed(message)
+        if response.status_code == 400:
+            raise Refused(message, response.text[:500])
+        raise (Away if response.status_code in (402, 429) or response.status_code >= 500 else CheckFailed)(message)
     try:
         return response.status_code, response.json()
     except ValueError:

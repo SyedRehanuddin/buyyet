@@ -64,18 +64,17 @@ async function requireEmptyAccountBody(response: Response, signal: AbortSignal):
   }
 }
 
-/** Cookie credentials stay server-managed. The CSRF proof lives only in this closure.
+/** Cookie credentials stay server-managed. Every write gets its own CSRF proof, so two at the same moment cannot take each other's away.
  * Future owner API methods must explicitly extend the method/path allowlist and
  * validate their response; no generic URL, header, or credential overrides exist.
  */
 export function createBrowserAuthClient({ transport = fetch, origin = () => globalThis.location?.origin ?? '' }: { transport?: typeof fetch; origin?: () => string } = {}) {
-  let csrfToken: string | null = null;
   function requireHttps() {
     let valid = false;
     try { const current = new URL(origin()); valid = current.protocol === 'https:' && current.origin === origin() && !current.username && !current.password; } catch { /* fail closed */ }
     if (!valid) throw new AuthError('https-required', 'Accounts need the secure address, which starts with https. The demo works here.');
   }
-  async function send(path: string, method: 'GET' | 'POST' | 'DELETE', body?: Credentials | Record<string, string>, signal?: AbortSignal): Promise<unknown> {
+  async function send(path: string, method: 'GET' | 'POST' | 'DELETE', body?: Credentials | Record<string, string>, signal?: AbortSignal, proof?: string): Promise<unknown> {
     requireHttps();
     const allowed = method === 'GET' ? ['/api/browser/auth/csrf', '/api/auth/me'] : method === 'POST' ? ['/api/browser/auth/login', '/api/browser/auth/register', '/api/browser/auth/logout'] : [];
     const securityOperation = accountSecurityPathAllowed(method, path);
@@ -85,8 +84,8 @@ export function createBrowserAuthClient({ transport = fetch, origin = () => glob
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (path === '/api/browser/auth/csrf') headers['X-StockTracker-CSRF'] = 'bootstrap';
     if (mutation) {
-      if (!csrfToken) throw new AuthError('csrf', 'Reload the page and try again.');
-      headers['X-CSRF-Token'] = csrfToken;
+      if (!proof) throw new AuthError('csrf', 'Reload the page and try again.');
+      headers['X-CSRF-Token'] = proof;
       headers['Content-Type'] = 'application/json';
     }
     const timeout = AbortSignal.timeout(12000);
@@ -94,9 +93,8 @@ export function createBrowserAuthClient({ transport = fetch, origin = () => glob
     try {
       const response = await transport(path, { method, headers, credentials: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'same-origin', signal: requestSignal, ...(mutation ? { body: JSON.stringify(body ?? {}) } : {}) });
       if (!response.ok) {
-        if (response.status === 401) { csrfToken = null; throw new AuthError(path === '/api/browser/auth/login' ? 'invalid-credentials' : 'session-expired', path === '/api/browser/auth/login' ? 'The email or password is incorrect.' : 'You have been signed out. Sign in again.'); }
+        if (response.status === 401) throw new AuthError(path === '/api/browser/auth/login' ? 'invalid-credentials' : 'session-expired', path === '/api/browser/auth/login' ? 'The email or password is incorrect.' : 'You have been signed out. Sign in again.');
         if (response.status === 403) {
-          csrfToken = null;
           if (securityOperation && method === 'POST' && response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() === 'application/json') {
             try {
               const detail = await boundedAccountSecurityJson(response, 256);
@@ -140,12 +138,11 @@ export function createBrowserAuthClient({ transport = fetch, origin = () => glob
       throw new AuthError(mutation ? 'uncertain' : 'unavailable', mutation ? 'No answer came back, so this may or may not have worked. Try again.' : 'The site could not be reached. Check your connection and try again.');
     }
   }
-  async function bootstrap(signal?: AbortSignal): Promise<void> {
-    csrfToken = null;
+  async function prove(signal?: AbortSignal): Promise<string> {
     const data = await send('/api/browser/auth/csrf', 'GET', undefined, signal);
     if (!object(data) || typeof data.csrf_token !== 'string' || !data.csrf_token || data.csrf_token.length > 4096 || /\s/u.test(data.csrf_token)) throw invalid();
     if (signal?.aborted) throw new AuthError('canceled', 'The account check was canceled.');
-    csrfToken = data.csrf_token;
+    return data.csrf_token;
   }
   /** Tracker calls. The server writes these messages for people, so they are shown as they are. */
   const trackerSend: TrackerSend = async (method, path, body, signal) => {
@@ -154,8 +151,7 @@ export function createBrowserAuthClient({ transport = fetch, origin = () => glob
     const mutation = method !== 'GET';
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (mutation) {
-      await bootstrap(signal);
-      headers['X-CSRF-Token'] = csrfToken!;
+      headers['X-CSRF-Token'] = await prove(signal);
       headers['Content-Type'] = 'application/json';
     }
     // These two wait for the shop's page to be read. That takes the server up to seven minutes on a bad day.
@@ -166,7 +162,7 @@ export function createBrowserAuthClient({ transport = fetch, origin = () => glob
     } catch {
       if (signal?.aborted) throw new AuthError('canceled', 'The request was canceled.');
       throw new AuthError(mutation ? 'uncertain' : 'unavailable', mutation ? 'No answer came back, so this may or may not have been saved. Reload to see.' : 'The server could not be reached. Check your connection and try again.');
-    } finally { if (mutation) csrfToken = null; }
+    }
     if (response.status === 204) return undefined;
     let data: unknown;
     try { data = await response.json(); } catch { data = null; }
@@ -197,12 +193,10 @@ export function createBrowserAuthClient({ transport = fetch, origin = () => glob
   }
   async function credentialsAction(kind: 'login' | 'register', input: Credentials): Promise<AccountResponse> {
     const validated = validateCredentials(input, kind === 'register');
-    await bootstrap();
-    try { return accountResponse(await send('/api/browser/auth/' + kind, 'POST', validated)); }
-    finally { csrfToken = null; }
+    return accountResponse(await send('/api/browser/auth/' + kind, 'POST', validated, undefined, await prove()));
   }
   return {
-    bootstrap, request, me: (signal?: AbortSignal) => request('/api/auth/me', signal),
+    bootstrap: async (signal?: AbortSignal) => { await prove(signal); }, request, me: (signal?: AbortSignal) => request('/api/auth/me', signal),
     accountSecurity: {
       sessions: async (expectedOwnerId: string, cursor?: string | null, signal?: AbortSignal) => {
         let path: string;
@@ -219,28 +213,25 @@ export function createBrowserAuthClient({ transport = fetch, origin = () => glob
     securityAction: async (action: AccountSecurityAction, expectedOwnerId: string) => {
       let request: ReturnType<typeof accountSecurityRequest>;
       try { request = accountSecurityRequest(action); } catch { throw new AuthError('validation', `Check what you typed. ${NEEDS}`); }
+      // The fresh proof binds the write to the cookie used here. A cookie
+      // switch before /me is detected below; a later switch fails server CSRF.
+      const proof = await prove();
+      await confirmOwner(expectedOwnerId);
+      await send(request.path, request.method, request.body, undefined, proof);
+      if (action.kind !== 'revoke') return { signedOut: true };
+      // The list's current flag can be stale after same-owner cookie rotation.
+      // Ask the server whether this browser still has the expected identity.
       try {
-        // The fresh proof binds the write to the cookie used here. A cookie
-        // switch before /me is detected below; a later switch fails server CSRF.
-        await bootstrap();
         await confirmOwner(expectedOwnerId);
-        await send(request.path, request.method, request.body);
-        if (action.kind !== 'revoke') return { signedOut: true };
-        // The list's current flag can be stale after same-owner cookie rotation.
-        // Ask the server whether this browser still has the expected identity.
-        try {
-          await confirmOwner(expectedOwnerId);
-          return { signedOut: false };
-        } catch (error) {
-          if (error instanceof AuthError && error.kind === 'session-expired') return { signedOut: true };
-          throw error;
-        }
+        return { signedOut: false };
+      } catch (error) {
+        if (error instanceof AuthError && error.kind === 'session-expired') return { signedOut: true };
+        throw error;
       }
-      finally { csrfToken = null; }
     },
     tracker: createTracker(trackerSend),
     login: (input: Credentials) => credentialsAction('login', input),
     register: (input: Credentials) => credentialsAction('register', input),
-    logout: async () => { await bootstrap(); try { await send('/api/browser/auth/logout', 'POST', {}); } finally { csrfToken = null; } },
+    logout: async () => { await send('/api/browser/auth/logout', 'POST', {}, undefined, await prove()); },
   };
 }

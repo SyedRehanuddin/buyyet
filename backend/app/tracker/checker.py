@@ -6,25 +6,29 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+import re
 
-from sqlalchemy import func, or_, select, text, update
+from sqlalchemy import and_, case, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from .. import mail
 from ..database.base import utc_now
 from ..database.models import AccountStatus, User
 from ..database.session import build_session_factory, session_scope
-from . import cards, choices, compare, cutouts, details, emails, insight, limits, providers, shops, showcase, telegram
+from . import at_pin, cards, choices, compare, cutouts, details, emails, insight, limits, providers, shops, showcase, telegram
 from .models import (
     TrackerAlert, TrackerChoices, TrackerDetail, TrackerEmail, TrackerFact, TrackerItem, TrackerPrice, TrackerPurchase, TrackerTelegram,
     TrackerWatch,
 )
-from .providers import CheckFailed, WrongLink
+from .providers import Away, CheckFailed, WrongLink
 
 RUN_LOCK = 8382745127
-SEND_ATTEMPTS = 5
+TRIES, SEND_ATTEMPTS = limits.TRIES, limits.SEND_ATTEMPTS
+AWAY_IN_A_ROW = 3  # So many messages that did not even reach Telegram, or Brevo: the rest waits for the next run.
 AT_ONCE = 5
-KEEP_TRYING = timedelta(hours=24)  # An older price alert is no longer useful.
+KEEP_TRYING = timedelta(days=3)  # For a long outage. Each alert is looked at once more before it goes out, see _settle(). An older one starts again.
+ASK_BREVO = timedelta(minutes=5)  # A new alert is emailed at once. One this old may have been tried before.
+OLD_NEWS = timedelta(hours=24)  # An alert that waited longer goes out only while its product has a price from this long.
 LATE = timedelta(hours=1)
 EARLY = timedelta(minutes=30)  # Scheduled runs never start at exactly the same minute.
 NEVER = datetime(9999, 1, 1, tzinfo=UTC)  # The next check of a product whose link does not work. "Check now" still tries.
@@ -62,7 +66,7 @@ class Answered(Exception):
         self.seen = seen
 
 
-ON_TARGET = 'At or below your target price'
+ON_TARGET, RESTOCKED, DROPPED = 'At or below your target price', 'Back in stock', 'Price dropped'
 
 
 @dataclass(frozen=True)
@@ -81,9 +85,9 @@ def decide(*, was_available, old_price, alerted_price, target, seen):
     # Above the target again: the next time it is reached is news. Out of stock: keep what we knew.
     remembered = None if price is not None else alerted_price
     if seen.available and was_available is False:
-        return Decision('Back in stock', remembered)
+        return Decision(RESTOCKED, remembered)
     if target is None and price is not None and old_price is not None and price < old_price:
-        return Decision('Price dropped', remembered)
+        return Decision(DROPPED, remembered)
     return Decision(None, remembered)
 
 
@@ -109,9 +113,18 @@ class Person:
     rejected: object
     alerted: object
     decision: Decision
+    again: Decision             # The same if their PIN code had not refused this price. Then it is worth another look.
+    price: object = None        # What everybody pays now, or None when it is sold out
+    above: bool = False         # The price for everybody is above their target, so only their PIN code can have reached it.
+    told_here: bool = True      # For two shops: whether the last message about the target was about this one.
     there: object = None        # The other shop's price, if it can be bought there
     elsewhere: tuple = ()       # The line about the other shop
     rows: list | None = None    # The best prices of both until now
+
+
+def is_above(target, price):
+    """Whether a price for everybody is above the target, so that only a PIN code can have reached it."""
+    return target is not None and price is not None and price > target
 
 
 def rupees(value):
@@ -125,6 +138,20 @@ def alert_text(reason, asin, name, price, target, pin, confirmed, more=()):
     if pin is not None:
         lines.append(f'Confirmed for PIN {pin}' if confirmed else f'Not confirmed for PIN {pin}. Look at the price in the shop first.')
     return '\n'.join([*lines, shops.url(asin)])
+
+
+def told(message):
+    """What alert_text() wrote: the price, the target and the PIN code (each may be None), whether that was confirmed, and `more`."""
+    amounts, pin, confirmed, more = {'Price': None, 'Your target': None}, None, False, []
+    for line in message.split('\n')[2:-1]:
+        words, _, value = line.partition(': ')
+        if words in amounts:
+            amounts[words] = Decimal(value.replace('₹', '').replace(',', ''))
+        elif found := re.match(r'(Not c|C)onfirmed for PIN (\d{6})', line):
+            pin, confirmed = found[2], found[1] == 'C'
+        else:
+            more.append(line)
+    return *amounts.values(), pin, confirmed, more
 
 
 class Checker:
@@ -229,10 +256,37 @@ class Checker:
                 raise
             return providers.brightdata(self.client, key, asin, fuller=True)
 
-    def confirm(self, asin, pin, user_id, *, other=False):
+    def _again(self, asin, person):
+        """What a look at a PIN code counts against when no message is due: after it refused a price, or while the price for
+        everybody is above the target. The first is this product's own turn: once a day, or once a week while the target is
+        far away and nobody was told about their PIN code."""
+        today, flipkart = utc_now().date(), shops.is_flipkart(asin)
+        service, allowed = ('serpapi', limits.SERPAPI_AGAIN_PER_DAY) if flipkart else ('scrapedo', limits.SCRAPEDO_AGAIN_PER_DAY)
+        here, target = TrackerItem.asin.startswith('itm'), TrackerWatch.target_price
+        refused = TrackerWatch.flipkart_rejected_price if flipkart else TrackerWatch.pin_rejected_price
+        often = or_(refused.is_not(None), TrackerItem.price <= target * limits.NEAR_TARGET, TrackerWatch.alerted_price.is_not(None))
+        asking = select(func.sum(case((often, 1.0), else_=1 / limits.FAR_EVERY_DAYS))).select_from(TrackerWatch).join(
+            TrackerItem, or_(TrackerItem.id == TrackerWatch.item_id, TrackerItem.id == TrackerWatch.other_id)).where(
+            TrackerWatch.paused.is_(False), here if flipkart else ~here,
+            or_(refused.is_not(None), and_(TrackerWatch.pin.is_not(None), TrackerItem.available, TrackerItem.price > target)))
+        with self._scope() as session:
+            everybody, mine = (session.scalar(each) or 0 for each in (asking, asking.where(TrackerWatch.user_id == person.user_id)))
+        far = person.above and person.rejected is None and person.alerted is None and person.price > person.target * limits.NEAR_TARGET
+        until = limits.again_until(today, everybody, mine, allowed, far and person.watch_id)
+        turns = [(f'pin-again:{service}:{person.watch_id}:{today if far else until}', 1)]  # Once a day, also on the day when it stops being far.
+        if far:
+            turns.append((f'pin-far:{service}:{person.watch_id}:{until}', 1))
+        return (*turns, (f'pin-again:{service}:{person.user_id}:{today}', allowed[1]), (f'pin-again:{service}:{today}', allowed[0]))
+
+    def _asked(self, asin, person):
+        """This person's PIN code was just asked about, for a message or for somebody else at the same one. So it has had its turn."""
+        self._take(*self._again(asin, person)[:-2])
+
+    def confirm(self, asin, pin, user_id, *, other=False, uses=(), monthly=False):
         """Look again at one PIN code. The service whose free checks come back every month is first, then the two with
         one-time credit. Flipkart has only one service. None when nobody could answer.
-        other: leave out the one that gives backup prices, because it would only agree with itself."""
+        other: leave out the one that gives backup prices, because it would only agree with itself.
+        uses: more allowances that it counts against. monthly: never spend one-time credit on it."""
         month = providers.month()
         if shops.is_flipkart(asin):
             services = (('SERPAPI_API_KEY', providers.serpapi, (f'serpapi:{month}', limits.SERPAPI_PER_MONTH),
@@ -243,10 +297,11 @@ class Checker:
                  (f'scrapedo:user:{user_id}:{month}', limits.SCRAPEDO_PER_USER)),
                 ('CLAIR_API_KEY', providers.clair, ('clair:all', limits.CLAIR_IN_TOTAL), (f'clair:user:{user_id}', limits.CLAIR_PER_USER)),
                 ('ASA_API_KEY', providers.asa, ('asa:all', limits.ASA_IN_TOTAL), (f'asa:user:{user_id}', limits.ASA_PER_USER)))
-        for key_name, ask, everyone, own in services[other:]:
+        for key_name, ask, everyone, own in services[:1] if monthly else services[other:]:
             key = self.keys.get(key_name)
-            if key is None or not self._take(everyone, own):
+            if key is None or not self._take(everyone, own, *uses):
                 continue
+            uses = ()  # The next service only stands in for this one.
             try:
                 return ask(self.client, key, asin, pin)
             except CheckFailed as error:
@@ -285,22 +340,48 @@ class Checker:
         old = {'was_available': available, 'old_price': price, 'alerted_price': watch.alerted_price, 'target': watch.target_price}
         known = watch.id, watch.user_id, watch.pin, watch.target_price, watch.rejected(item.asin), watch.alerted_price
         other = watch.other_id and session.get(TrackerItem, watch.item_id if watch.other_id == item.id else watch.other_id)
+        here = seen.price if seen.available else None
         if not other:
-            return Person(*known, decide(**old, seen=seen))
-        here, there = seen.price if seen.available else None, other.price if compare.on_sale(other) else None
-        place, words = f'{cards.ELSEWHERE}{shops.shop(other.asin)}', None
-        if there is not None and not compare.is_fresh(other, utc_now()):
-            there, words = None, f'{place}: no new price since {cards.date(other.checked_at)}'
+            decision = self._still_told(watch, decide(**old, seen=seen), price, here)
+            return Person(*known, decision, decision, here, watch.pin is not None and is_above(watch.target_price, here))
+        there, words = self._elsewhere(watch, other)
         # A price that does not count for this person's PIN code is no price for them.
-        refused_here, refused_there = watch.rejected(item.asin), watch.rejected(other.asin)
-        if there is not None and refused_there is not None and there >= refused_there:
-            there, words = None, f'{place}: {rupees(there)}, but not for your PIN code'
-        if here is not None and refused_here is not None and here >= refused_here:
-            here = None
-        words = words or (f'{place}: {rupees(there)}' if there is not None else f'{place}: sold out')
-        return Person(*known, decide_between(**old, here=here, there=there), there, (words,),
+        refused = watch.rejected(item.asin)
+        counts = here if here is None or refused is None or here < refused else None
+        before = compare.offer(price if available else None, there).price or price
+        decision = self._still_told(watch, decide_between(**old, here=counts, there=there), before, compare.offer(counts, there).price)
+        above = watch.pin is not None and is_above(watch.target_price, here) and (there is None or there > watch.target_price)
+        return Person(*known, decision, decide_between(**old, here=here, there=there), here, above,
+            decision.alerted_price is None or self._last_told(session, watch, item, other) == item.asin, there, (words,),
             compare.together(*(session.execute(select(TrackerPrice.checked_at, TrackerPrice.price).where(TrackerPrice.item_id == one.id)
                 .order_by(TrackerPrice.checked_at)).all() for one in (item, other))))
+
+    @staticmethod
+    def _still_told(watch, decision, before, now):
+        """decide() forgets the last alert while the price is above the target. One that was only about their PIN code came
+        while it was already above, and still holds until a look there says otherwise."""
+        still = watch.pin is not None and decision.alerted_price is None and is_above(watch.target_price, now) and is_above(watch.target_price, before)
+        return replace(decision, alerted_price=watch.alerted_price) if still else decision
+
+    @staticmethod
+    def _last_told(session, watch, *items):
+        """Which of these products the last message about a reached target was about."""
+        messages = session.scalars(select(TrackerAlert.message).where(TrackerAlert.user_id == watch.user_id,
+            TrackerAlert.message.startswith(ON_TARGET + '\n')).order_by(TrackerAlert.created_at.desc()))
+        return next((code for code in map(insight.alert_product, messages) if code in [item.asin for item in items]), None)
+
+    @staticmethod
+    def _elsewhere(watch, other):
+        """The price at the other shop, or None when it does not count for this person, and the line about it."""
+        there, place = other.price if compare.on_sale(other) else None, f'{cards.ELSEWHERE}{shops.shop(other.asin)}'
+        if there is None:
+            return None, f'{place}: sold out'
+        if not compare.is_fresh(other, utc_now()):
+            return None, f'{place}: no new price since {cards.date(other.checked_at)}'
+        refused = watch.rejected(other.asin)
+        if refused is not None and there >= refused:
+            return None, f'{place}: {rupees(there)}, but not for your PIN code'
+        return there, f'{place}: {rupees(there)}'
 
     @staticmethod
     def _before(session, item, seen):
@@ -354,7 +435,7 @@ class Checker:
             # At the first look the person has the price in front of them. Bright Data's own check follows within the hour.
             people = [self._person(session, item, watch, seen) for watch in self._watchers(session, item_id)] if main or not first else []
             extras = self._extras(session, item_id, people, seen) if main else {}
-        results, answers = [], {}
+        results, answers, at_pins = [], {}, {}
         for person in people:
             pin, target, rejected, two = person.pin, person.target, person.rejected, bool(person.elsewhere)
             more = ()
@@ -363,35 +444,71 @@ class Checker:
             if not main:
                 # Only a reached target is worth a message now, and only when a second service agrees. The rest waits for Bright Data.
                 local, place = None, pin or providers.ANY_PIN
-                if alert == ON_TARGET and not two and (rejected is None or seen.price < rejected):
-                    if place not in answers:
-                        answers[place] = self.confirm(asin, place, person.user_id, other=True)
-                    local = answers[place]
-                if local is None or not local.available or local.price > target:
+                if alert == ON_TARGET and (rejected is None or seen.price < rejected):
+                    # The second service has one-time credit, so a product at two shops asks it once a day.
+                    uses = ((f'two-shops:{person.watch_id}:{utc_now():%Y-%m-%d}', 1),) if two else ()
+                    if answers.get(place) is None and (two or place not in answers):
+                        found = self.confirm(asin, place, person.user_id, other=True, uses=uses)
+                        if found is not None or not two:  # Asked already today says nothing about the others.
+                            answers[place] = found
+                    local = answers.get(place)
+                if local is None or not local.available or local.price > target or (person.there is not None and person.there < local.price):
                     results.append((person, None, person.alerted, rejected))
                 else:
-                    results.append((person, alert_text(alert, asin, seen.name, local.price, target, pin, pin is not None), remember, None))
+                    results.append((person, alert_text(alert, asin, seen.name, local.price, target, pin, pin is not None, person.elsewhere), remember, None))
                 continue
+            refused = rejected is not None and seen.available and seen.price >= rejected
+            again = refused and pin is not None and person.again.reason == ON_TARGET
+            if again:  # The price there can fall while the general one stays.
+                alert, remember = person.again.reason, person.again.alerted_price
             if two and rejected is not None and not (seen.available and seen.price < rejected):
                 new_rejected = rejected  # Still true, whatever the other shop asks.
-            if alert in (None, 'Price dropped') and person.user_id in extras:
+            local = None
+            if scheduled and person.above and alert != RESTOCKED:  # A message is not due, so this has a small part of the monthly checks.
+                if answers.get(pin) is not None:
+                    self._asked(asin, person)
+                elif found := self.confirm(asin, pin, person.user_id, uses=self._again(asin, person), monthly=True):
+                    answers[pin] = found
+                local = answers.get(pin)
+            reached = local is not None and local.available and local.price <= target
+            if reached:
+                at_pins[person.watch_id] = local.price
+            if reached and (person.alerted is None or local.price < person.alerted):
+                alert, remember, price, confirmed, new_rejected = ON_TARGET, local.price, local.price, True, None
+                more = (f'{cards.EVERYBODY}: {rupees(seen.price)}',)
+            elif local is not None and (reached or person.told_here):
+                remember = person.alerted if reached else None  # Told before, or no longer true.
+            if reached and alert == ON_TARGET:
+                pass
+            elif alert in (None, DROPPED) and person.user_id in extras:
                 alert, more = extras[person.user_id].reason, extras[person.user_id].lines  # Says more than "Price dropped".
-            elif alert == 'Price dropped' and pin is not None:
+            elif alert == DROPPED and pin is not None:
                 pass  # Small drops are common, so they do not spend PIN credit.
             elif alert and pin is not None:
                 kept = person.alerted if two and person.there is not None and target is not None and person.there <= target else None
-                if rejected is not None and seen.price >= rejected:
+                if refused and not again:
                     alert, remember, new_rejected = None, kept, rejected
                 else:
-                    if pin not in answers:
-                        answers[pin] = self.confirm(asin, pin, person.user_id)
-                    local = answers[pin]
-                    if local is not None:
-                        cheaper_there = person.there is not None and local.available and person.there < local.price
-                        if local.available and not cheaper_there and (target is None or local.price <= target or alert == 'Back in stock'):
-                            price, confirmed = local.price, True
-                        else:
-                            alert, remember, new_rejected = None, kept, seen.price
+                    if answers.get(pin) is None and (again or pin not in answers):
+                        found = self.confirm(asin, pin, person.user_id, **({'uses': self._again(asin, person), 'monthly': True} if again else {}))
+                        if found is not None or not again:  # No turn left for this person says nothing about the others.
+                            answers[pin] = found
+                    local = answers.get(pin)
+                    cheaper_there = local is not None and person.there is not None and local.available and person.there < local.price
+                    if local is None and not again:
+                        pass  # The message says that nobody could look.
+                    elif local is not None and local.available and not cheaper_there and (target is None or local.price <= target or alert == RESTOCKED):
+                        price, confirmed, new_rejected = local.price, True, None
+                        if person.above and local.price <= target:  # The same message says this too.
+                            remember = at_pins[person.watch_id] = local.price
+                    elif again:
+                        alert, remember, new_rejected = None, person.decision.alerted_price if two else kept, rejected
+                        if two and person.user_id in extras:  # As without this look.
+                            alert, more = extras[person.user_id].reason, extras[person.user_id].lines
+                    else:
+                        if alert == ON_TARGET:
+                            self._asked(asin, person)
+                        alert, remember, new_rejected = None, kept, seen.price
             message = alert and alert_text(alert, asin, seen.name, price, target, pin, confirmed, (*person.elsewhere, *more))
             results.append((person, message, remember, new_rejected))
         with self._scope() as session:
@@ -426,10 +543,14 @@ class Checker:
                     # The other shop was checked at the same moment and has told them already. Only a lower price is still news.
                     if remember is None or remember >= watch.alerted_price:
                         message, remember = None, watch.alerted_price
-                if message and person.elsewhere and self._told_there(session, watch, item, person):
+                elif person.elsewhere and not message and remember == person.alerted:
+                    remember = watch.alerted_price  # Nothing new here, but the other shop's check may just have forgotten it.
+                if message and person.elsewhere and not (person.above and message.startswith(ON_TARGET + '\n')) and self._told_there(session, watch, item, person):
                     message = None
                 watch.alerted_price = remember
                 watch.reject(asin, new_rejected)
+                if watch.id in at_pins:
+                    at_pin.note(session, watch, asin, at_pins[watch.id], now)
                 if message:
                     session.add(TrackerAlert(user_id=watch.user_id, message=message))
             if seen.available and main:
@@ -526,10 +647,112 @@ class Checker:
         return watch, item, lowest, detail and detail.data.get('seller')
 
     @staticmethod
-    def _late(alert):
-        """Said when a message waited, for quiet hours or a failed send, because the price can be another one by now."""
-        waited = utc_now() - alert.created_at >= LATE and not alert.message.startswith(cards.WEEK + '\n')
-        return f'This was the price on {cards.moment(alert.created_at)}.' if waited else None
+    def _late(alert, at):
+        """Said when a message waited, for quiet hours or a failed send, because the price can be another one by now.
+        at: when its price was read, see _settle()."""
+        waited = utc_now() - at >= LATE and not alert.message.startswith(cards.WEEK + '\n')
+        return f'This was the price on {cards.moment(at)}.' if waited else None
+
+    @staticmethod
+    def _of(session, alert):
+        """The product an alert names, and this person's watch of it. The watch is None when it began after the alert."""
+        item = session.scalar(select(TrackerItem).where(TrackerItem.asin == insight.alert_product(alert.message)))
+        return item, item and session.scalar(select(TrackerWatch).where(TrackerWatch.user_id == alert.user_id, TrackerWatch.created_at <= alert.created_at,
+            or_(TrackerWatch.item_id == item.id, TrackerWatch.other_id == item.id)))
+
+    @staticmethod
+    def _set(session, row, **values):
+        """Skipped while something else holds this row. Then its own check or change decides."""
+        kind = type(row)
+        if session.scalar(select(kind.id).where(kind.id == row.id).with_for_update(skip_locked=True)):
+            session.execute(update(kind).where(kind.id == row.id).values(**values))
+
+    @staticmethod
+    def _replaced(session, alert, item, watch):
+        """Whether a newer message about the same product says this one better."""
+        reason = alert.message.partition('\n')[0]
+        ids = {item.id} if watch is None or reason == cards.CHEAPER else {watch.item_id, watch.other_id or watch.item_id}
+        codes = session.scalars(select(TrackerItem.asin).where(TrackerItem.id.in_(ids))).all()
+        for message in session.scalars(select(TrackerAlert.message).where(TrackerAlert.user_id == alert.user_id, TrackerAlert.created_at > alert.created_at)):
+            newer = message.partition('\n')[0]
+            if insight.alert_product(message) in codes and (newer == reason or newer != cards.CHEAPER and (
+                    reason not in (ON_TARGET, RESTOCKED, cards.CHEAPER) or (reason, newer) == (RESTOCKED, ON_TARGET))):
+                return True
+        return False
+
+    @staticmethod
+    def _drop(session, alert):
+        """Ends an alert that has nothing left to tell. One that was told already, in the other way, stays on the Updates page."""
+        if alert.sent_at or alert.mailed_at:
+            alert.attempts = alert.mail_attempts = SEND_ATTEMPTS
+        else:
+            session.delete(alert)
+
+    def _settle(self, session, alert):
+        """Look at an alert once more before it is sent, because the person or the price can have changed while it waited.
+        Returns when its price was read, with the message brought up to date, or None when there is nothing to tell now."""
+        item, watch = self._of(session, alert)
+        if item is None:
+            if not alert.message.startswith(cards.WEEK + '\n') or utc_now() - alert.created_at < LATE:
+                return alert.created_at
+            now = choices.week_message(session, alert.user_id, utc_now())
+            alert.message = now or alert.message  # With the prices of now.
+            return alert.created_at if now else self._drop(session, alert)
+        reason, name, *_ = alert.message.split('\n')
+        price, target, pin, confirmed, more = told(alert.message)
+        then = session.execute(select(TrackerPrice.available, TrackerPrice.price).where(TrackerPrice.item_id == item.id,
+            TrackerPrice.checked_at <= alert.created_at).order_by(TrackerPrice.checked_at.desc()).limit(1)).one_or_none()
+        # A price that was read for their PIN code while everybody else paid more than the target. Then the other one says nothing about it.
+        pin_only = confirmed and target is not None and then is not None and then.price is not None and price <= target < then.price
+        moved = not pin_only and then is not None and tuple(then) != (item.available, item.price if item.available else None)
+        now, waited = item.price if moved else price, utc_now() - alert.created_at >= LATE
+        gone = replaced = self._replaced(session, alert, item, watch)
+        source, aim = None, None
+        if reason == cards.CHEAPER:
+            paid = next((Decimal(re.sub('[₹,]', '', line.partition(': ')[2])) for line in more if line.startswith('You paid: ')), None)
+            source = session.scalar(select(TrackerPurchase).where(TrackerPurchase.user_id == alert.user_id, TrackerPurchase.item_id == item.id,
+                TrackerPurchase.paid == paid, TrackerPurchase.follow_until > utc_now()).limit(1))
+            gone = gone or source is None or item.available is False or (moved and now > paid * (1 - insight.CLOSE))
+        else:
+            source, aim = watch, watch and watch.target_price
+            gone = (gone or watch is None or watch.paused or watch.pin != pin or item.available is False
+                    or reason == ON_TARGET and (aim is None or now is not None and now > aim or pin_only and watch.alerted_price is None)
+                    or reason == DROPPED and aim is not None and now is not None and now > aim
+                    or reason.startswith(('Price d', 'Lowest price')) and moved and then.price is not None and now > then.price)
+        if gone:
+            self.out(f'{item.asin}: an alert that no longer holds was not sent.')
+            if not replaced and source is not None and not (alert.sent_at or alert.mailed_at):  # Nobody was told, so the next check may.
+                self._set(session, source, **({'told_price': None} if reason == cards.CHEAPER else {'alerted_price': None}))
+            return self._drop(session, alert)
+        if utc_now() - alert.created_at >= OLD_NEWS and (item.checked_at is None or item.checked_at < utc_now() - OLD_NEWS):
+            return None  # Nobody knows whether this still holds. It waits for the product's next check.
+        # They changed something meanwhile, or the price did, and this message answers that. So the next check does not say it again.
+        if reason == ON_TARGET and (watch.alerted_price is None or moved and not (alert.sent_at or alert.mailed_at or watch.other_id)):
+            with self._scope() as own:  # Saved at once, so nobody waits for this row while the message is sent.
+                self._set(own, watch, alerted_price=item.price)
+        if watch is not None and watch.other_id and (moved or waited):
+            other = session.get(TrackerItem, watch.item_id if watch.other_id == item.id else watch.other_id)
+            line = self._elsewhere(watch, other)[1]
+            more = [line if old.startswith((cards.ELSEWHERE + 'Amazon: ', cards.ELSEWHERE + 'Flipkart: ')) else old for old in more]
+        if price is not None:
+            alert.message = alert_text(reason, item.asin, name, now, aim, pin, confirmed and not moved, more)
+        return item.checked_at if moved else alert.created_at
+
+    def _forget_untold(self):
+        """An alert that waited for KEEP_TRYING is too old to send. If nobody was told, the next check may tell them again."""
+        now, by_telegram, by_mail = utc_now(), TrackerTelegram.chat_id.is_not(None), TrackerEmail.since.is_not(None)
+        # Their other way does not count: a chat that was given up must not end what still waits for email, nor the other way round.
+        still_open = or_(and_(or_(by_telegram, ~by_mail), TrackerAlert.attempts < SEND_ATTEMPTS),
+                         and_(or_(by_mail, ~by_telegram), TrackerAlert.mail_attempts < SEND_ATTEMPTS))
+        with self._scope() as session:
+            for alert in session.scalars(select(TrackerAlert).outerjoin(TrackerTelegram, TrackerTelegram.user_id == TrackerAlert.user_id)
+                    .outerjoin(TrackerEmail, TrackerEmail.user_id == TrackerAlert.user_id).where(
+                    TrackerAlert.sent_at.is_(None), TrackerAlert.mailed_at.is_(None), still_open, TrackerAlert.created_at <= now - KEEP_TRYING,
+                    TrackerAlert.created_at > now - 2 * KEEP_TRYING).with_for_update(skip_locked=True, of=TrackerAlert)).all():
+                item, watch = self._of(session, alert)
+                alert.attempts = alert.mail_attempts = SEND_ATTEMPTS
+                if watch is not None and alert.message.startswith(ON_TARGET + '\n') and not self._replaced(session, alert, item, watch):
+                    self._set(session, watch, alerted_price=None)
 
     def summaries(self):
         """Write the weekly summaries that are due. The time is saved together with the message, so none comes twice."""
@@ -544,53 +767,65 @@ class Checker:
                 if message:
                     session.add(TrackerAlert(user_id=row.user_id, message=message))
 
-    def deliver(self):
-        """Send waiting alerts. One is marked as sent only after Telegram accepted it, so none get lost."""
-        token, sent, failed = self.keys.get('TELEGRAM_BOT_TOKEN'), 0, 0
+    @staticmethod
+    def _its_turn(tries, again):
+        """Whether an alert may be tried now. again: also those that failed before."""
+        return or_(*(and_(tries == n, TrackerAlert.created_at <= utc_now() - age) if age else tries == n for n, age in enumerate(TRIES if again else TRIES[:1])))
+
+    def deliver(self, *, again=True):
+        """Send waiting alerts. One is marked as sent only after Telegram accepted it, so none get lost.
+        again: also try those that failed before. Only the runs do, so nobody's "Check now" uses up the tries of others."""
+        token, sent, failed, away = self.keys.get('TELEGRAM_BOT_TOKEN'), 0, 0, 0
         if token is None:
             return 0, 0
         with self._scope() as session:
-            waiting = session.execute(select(TrackerAlert.id, TrackerAlert.message, TrackerTelegram.chat_id)
+            waiting = session.execute(select(TrackerAlert.id, TrackerTelegram.chat_id)
                 .join(TrackerTelegram, TrackerTelegram.user_id == TrackerAlert.user_id)
                 .join(User, User.id == TrackerAlert.user_id)
-                .where(TrackerAlert.sent_at.is_(None), TrackerAlert.attempts < SEND_ATTEMPTS,
+                .where(TrackerAlert.sent_at.is_(None), self._its_turn(TrackerAlert.attempts, again),
                        TrackerAlert.created_at > utc_now() - KEEP_TRYING,
                        TrackerTelegram.chat_id.is_not(None), User.status == AccountStatus.ACTIVE,
                        TrackerAlert.user_id.not_in(choices.quiet_people(session, utc_now())))
                 .order_by(TrackerAlert.created_at)).all()
         buttons = self.keys.get('TELEGRAM_BOT') == 'on'  # Without the bot nobody would answer them.
-        for alert_id, message, chat_id in waiting:
+        for done, (alert_id, chat_id) in enumerate(waiting):
+            if away == AWAY_IN_A_ROW:
+                failed += len(waiting) - done
+                break
             with self._scope() as session:  # The row stays locked while sending, so two runs cannot both send it.
-                alert = session.scalar(select(TrackerAlert).where(TrackerAlert.id == alert_id,
+                alert = session.scalar(select(TrackerAlert).where(TrackerAlert.id == alert_id, TrackerAlert.attempts < SEND_ATTEMPTS,
                     TrackerAlert.sent_at.is_(None)).with_for_update(skip_locked=True))
-                if alert is None:
+                at = alert and self._settle(session, alert)
+                if at is None:
                     continue
                 watch, item, lowest, seller = self._about(session, alert)
-                if watch is not None and watch.paused:
-                    continue
-                alert.attempts += 1
+                late = self._late(alert, at)
                 try:
                     if buttons:
                         telegram.show(self.client, token, chat_id, cards.alert(
-                            message, watch, item, lowest, seller, late=self._late(alert), site=self.site and self.site.origin))
+                            alert.message, watch, item, lowest, seller, late=late, site=self.site and self.site.origin))
                     else:
-                        late = self._late(alert)
-                        telegram.send(self.client, token, chat_id, message + (f'\n{late}' if late else ''))
-                    alert.sent_at = utc_now()
+                        telegram.send(self.client, token, chat_id, alert.message + (f'\n{late}' if late else ''))
+                    alert.sent_at, away = utc_now(), 0
                     sent += 1
-                except CheckFailed as error:
-                    failed += 1
+                except Away as error:  # Not this message's fault, so it is no failed try.
+                    failed, away = failed + 1, away + 1
                     self.out(f'Alert not delivered: {error}.')
+                    continue
+                except CheckFailed as error:
+                    failed, away = failed + 1, 0
+                    self.out(f'Alert not delivered: {error}.')
+                alert.attempts += 1
         return sent, failed
 
-    def deliver_mail(self):
-        """Email waiting alerts to people who asked for it. It never waits for Telegram, nor Telegram for it."""
-        sent, failed = 0, 0
+    def deliver_mail(self, *, again=True):
+        """Email waiting alerts to people who asked for it. It never waits for Telegram, nor Telegram for it. again: see deliver()."""
+        sent, failed, away = 0, 0, 0
         if not self.mails:
             return 0, 0
         with self._scope() as session:
             quiet = choices.quiet_people(session, utc_now())
-        wanted = (TrackerAlert.mailed_at.is_(None), TrackerAlert.mail_attempts < SEND_ATTEMPTS,
+        wanted = (TrackerAlert.mailed_at.is_(None), self._its_turn(TrackerAlert.mail_attempts, again),
                   TrackerAlert.created_at > utc_now() - KEEP_TRYING, TrackerAlert.created_at >= TrackerEmail.since,
                   User.status == AccountStatus.ACTIVE,
                   TrackerAlert.user_id.not_in(quiet))
@@ -598,27 +833,37 @@ class Checker:
                 .join(TrackerEmail, TrackerEmail.user_id == TrackerAlert.user_id).where(*wanted))
         with self._scope() as session:
             waiting = session.scalars(rows.with_only_columns(TrackerAlert.id).order_by(TrackerAlert.created_at)).all()
-        for alert_id in waiting:
+        for done, alert_id in enumerate(waiting):
+            if away == AWAY_IN_A_ROW:
+                failed += len(waiting) - done
+                break
             with self._scope() as session:  # Locked while sending, as above. Asked again: they may have stopped emails.
                 row = session.execute(rows.where(TrackerAlert.id == alert_id)
                                       .with_for_update(skip_locked=True, of=TrackerAlert)).one_or_none()
                 if row is None:
                     continue
                 alert, email = row
-                watch, item, lowest, seller = self._about(session, alert)
-                if watch is not None and watch.paused:
+                at = self._settle(session, alert)
+                if at is None:
                     continue
+                watch, item, lowest, seller = self._about(session, alert)
                 subject, content = emails.alert(alert.message, watch, item, lowest, seller, self.site,
-                    emails.make_code(self.site.csrf_key, 'stop', alert.user_id, email), late=self._late(alert))
+                    emails.make_code(self.site.csrf_key, 'stop', alert.user_id, email), late=self._late(alert, at))
                 try:
-                    mail.post(self._scope, self.client, self.keys, email, subject, content, emails.uses(alert.user_id), self.site.origin)
-                    alert.mailed_at = utc_now()
+                    # An earlier try may have got there, with only the answer to it lost.
+                    if utc_now() - alert.created_at < ASK_BREVO or not mail.arrived(self.client, self.keys, email, alert.id):
+                        mail.post(self._scope, self.client, self.keys, email, subject, content, emails.uses(alert.user_id), self.site.origin, once=alert.id)
+                    alert.mailed_at, away = utc_now(), 0
                     sent += 1
                 except mail.NoneLeft:
                     failed += 1  # Not a failed try: it goes out if the next day starts before the alert is too old.
                     continue
+                except Away as error:  # As in deliver().
+                    failed, away = failed + 1, away + 1
+                    self.out(f'Alert not emailed: {error}.')
+                    continue
                 except CheckFailed as error:
-                    failed += 1
+                    failed, away = failed + 1, 0
                     self.out(f'Alert not emailed: {error}.')
                 alert.mail_attempts += 1
         return sent, failed
@@ -639,6 +884,8 @@ class Checker:
         with self._scope() as session:
             showcase.keep(session)
             limits.forget(session)
+        self._forget_untold()
+        with self._scope() as session:
             due = session.execute(select(TrackerItem.id, TrackerItem.asin).where(
                 TrackerItem.next_check_at <= utc_now(), followed()).order_by(TrackerItem.next_check_at)
                 .limit(limits.PRODUCTS_IN_TOTAL)).all()
@@ -649,8 +896,21 @@ class Checker:
         sent, unsent = self.deliver()
         mailed, unmailed = self.deliver_mail()
         cutouts.start(self._scope, self.client, self.keys, self.out)
-        return {'due': len(due), 'checked': checked, 'failed': len(due) - checked,
+        return {'due': len(due), 'checked': checked, 'failed': len(due) - checked, 'stuck': self._stuck(),
                 'alerts_sent': sent, 'alerts_waiting': unsent, 'emails_sent': mailed, 'emails_waiting': unmailed}
+
+    def _stuck(self):
+        """How many products had no price from Bright Data for a day, whichever run checked them. A backup price does not
+        count, because it starts fewer alerts. After three days it was said often enough. The result is public, so only the
+        log names them."""
+        read = select(func.max(TrackerFact.checked_at)).where(TrackerFact.item_id == TrackerItem.id).scalar_subquery()
+        last, now = func.coalesce(read, TrackerItem.created_at), utc_now()
+        with self._scope() as session:
+            stuck = session.scalars(select(TrackerItem.asin).where(followed(), TrackerItem.next_check_at < NEVER,
+                last < now - timedelta(hours=limits.STUCK_AFTER_HOURS), last > now - timedelta(days=limits.STUCK_UNTIL_DAYS))).all()
+        for asin in stuck:
+            self.out(f'{asin}: no price from Bright Data for over a day.')
+        return len(stuck)
 
     def _try(self, item_id, asin):
         try:

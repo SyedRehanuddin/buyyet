@@ -8,7 +8,7 @@ from datetime import timedelta
 
 from sqlalchemy import select
 
-from . import cards, compare, shops
+from . import at_pin, cards, compare, shops
 from .insight import INDIA
 from .models import TrackerChoices, TrackerItem, TrackerPrice, TrackerWatch
 
@@ -88,8 +88,8 @@ def last_summary_time(now):
     return at if at <= here else at - WEEK
 
 
-def week_line(item, target, rows, now, at=''):
-    """What one product did. rows: its checks of the last 7 days, oldest first. at: such as ` at Flipkart`."""
+def week_line(item, target, rows, now, at='', more=''):
+    """What one product did. rows: its checks of the last 7 days, oldest first. at: such as ` at Flipkart`. more: about their PIN code."""
     paid = [(at, was) for at, was in rows if was is not None]
     old = '' if now - item.checked_at < timedelta(days=1) else f' Last checked {cards.moment(item.checked_at)}.'
     if not item.available or item.price is None:
@@ -105,10 +105,10 @@ def week_line(item, target, rows, now, at=''):
             words += f' It was {cards.inr(low)} at its lowest.'
     else:
         words += '.'
-    if target is not None:
+    if target is not None and compare.is_fresh(item, now):  # An old price is no reason to buy or to wait.
         gap = item.price - target
         words += ' At your target.' if gap == 0 else f' {cards.inr(abs(gap))} {"above" if gap > 0 else "below"} your target.'
-    return words + old
+    return words + more + old
 
 
 def week_message(session, user_id, now):
@@ -126,6 +126,9 @@ def week_message(session, user_id, now):
         rows = [session.execute(select(TrackerPrice.checked_at, TrackerPrice.price).where(TrackerPrice.item_id == one.id,
             TrackerPrice.checked_at > now - WEEK).order_by(TrackerPrice.checked_at)).all() for one in both]
         top = compare.best(both, now)
+        there = at_pin.price(session, watch, both)
+        more = (' ' + cards.pin_line(there, watch.pin, watch.target_price, other) if there
+                else f' {cards.NOT_THERE.format(watch.pin)}' if at_pin.refused(watch, both) else '')
         parts.append(f'{cards.short_name(item.name, item.asin)}\n' + week_line(top, watch.target_price,
-            compare.together(*rows) if other else rows[0], now, f' at {shops.shop(top.asin)}' if other else ''))
+            compare.together(*rows) if other else rows[0], now, f' at {shops.shop(top.asin)}' if other else '', more))
     return '\n\n'.join(parts)

@@ -1,7 +1,8 @@
 import { useEffect, useState, type CSSProperties } from 'react';
-import { checksOf, codesOf, shopOf, type Details as Found, type More, type Product } from '../lib/tracker';
+import { address, checksOf, codesOf, shopOf, type Details as Found, type More, type Product } from '../lib/tracker';
 import { ago, inr, plain, shortName, tidy, when } from './answer';
-import { cutout } from './cutouts';
+import { useMember } from './Frame';
+import { canBeSeeThrough } from './cutouts';
 import { goodPrice, sides, waitFor } from './good-price';
 import { Notice } from './parts';
 import { message, useStore } from './source';
@@ -19,9 +20,9 @@ export function useDetails(product: Product) {
   return state?.id === product.id ? state : null;
 }
 export function GoodPriceSection({ product, found, onTarget }: { product: Product; found: Found; onTarget?: (value: number) => void }) {
-  const good = found.good_price, wait = onTarget ? waitFor(product.target, good) : null, { words, detail, crossed } = goodPrice(product, good), { usual, lowest, highest } = good;
+  const good = found.good_price, wait = onTarget ? waitFor(product, good) : null, { words, detail, crossed } = goodPrice(product, good), { usual, lowest, highest } = good;
   const at = (value: number) => ({ '--at': Math.max(0, Math.min(100, (value - lowest!) / (highest! - lowest!) * 100)) }) as CSSProperties;
-  return <section className="worth wrap"><h2>Is this a good price?</h2><p className="worth-words">{words}</p>
+  return <section className="worth wrap"><h2>Is this a good price?</h2>{product.sample && <p className="worth-example">This price history is an example, made up to show how it works.</p>}<p className="worth-words">{words}</p>
     <div className="worth-detail"><p>{detail}</p>{crossed && <p>{crossed}</p>}{wait && <><p>{wait.words}</p><button className="button button-line" onClick={() => onTarget!(wait.price)}>Make {inr(wait.price)} my target</button></>}</div>
     {good.kind === 'early' && <div className="worth-days"><progress max={good.days_needed} value={good.days} aria-label="Days of prices so far" /><p className="worth-ends"><span>Day {good.days}</span><span>Day {good.days_needed}: the answer</span></p></div>}
     {usual !== null && lowest !== null && highest !== null && highest > lowest && <div className="worth-range">
@@ -32,13 +33,13 @@ export function GoodPriceSection({ product, found, onTarget }: { product: Produc
     </div>}
   </section>;
 }
-function Gallery({ photos, name, whole }: { photos: string[]; name: string; whole: boolean }) {
-  const cut = (photo: string) => whole ? null : cutout(photo), [at, setAt] = useState(0), [broken, setBroken] = useState<string[]>([]);
+function Gallery({ photos, name }: { photos: string[]; name: string }) {
+  const [at, setAt] = useState(0), [broken, setBroken] = useState<string[]>([]);
   const shown = photos.filter(photo => !broken.includes(photo)), big = shown[Math.min(at, shown.length - 1)];
-  const drop = (photo: string) => setBroken(old => [...old, photo]);
+  const drop = (photo: string) => setBroken(old => [...old, photo]), look = (photo: string) => canBeSeeThrough(photo) ? 'clear' : '';
   if (!big) return null;
-  return <div className="gallery"><div className="gallery-stand"><img className={cut(big) ? 'gallery-big free' : 'gallery-big'} key={big} src={cut(big) ?? big} alt={`${name}, photo ${shown.indexOf(big) + 1} of ${shown.length}`} referrerPolicy="no-referrer" decoding="async" onError={() => drop(big)} /></div>
-    {shown.length > 1 && <ul className="gallery-small">{shown.map((photo, index) => <li key={photo}><button aria-pressed={photo === big} aria-label={`Photo ${index + 1}`} onClick={() => setAt(index)}><img className={cut(photo) ? 'free' : undefined} src={cut(photo) ?? photo.replace('._SL800_', '._SL160_')} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => drop(photo)} /></button></li>)}</ul>}
+  return <div className="gallery"><div className="gallery-stand"><img className={`gallery-big ${look(big)}`.trim()} key={big} src={big} alt={`${name}, photo ${shown.indexOf(big) + 1} of ${shown.length}`} referrerPolicy="no-referrer" decoding="async" onError={() => drop(big)} /></div>
+    {shown.length > 1 && <ul className="gallery-small">{shown.map((photo, index) => <li key={photo}><button aria-pressed={photo === big} aria-label={`Photo ${index + 1}`} onClick={() => setAt(index)}><img className={look(photo) || undefined} src={photo.replace('._SL800_', '._SL160_')} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => drop(photo)} /></button></li>)}</ul>}
   </div>;
 }
 /** The heading of the page has a short name. This is the whole one, when it says more. */
@@ -87,12 +88,12 @@ function Shop({ product, found }: { product: Product; found: Found }) {
   </dl>{delivery.length > 0 && <p className="small">Delivery is a general estimate{checked_at && ` read ${ago(checked_at)}`}. {shopOf(source || product.asin)} shows the date for your address.</p>}{more && more.shops.length > 1 && <Shops more={more} />}</div>;
 }
 function Option({ asin, name, current, price }: { asin: string; name: string; current: string; price: number | null }) {
-  const { list, add, base } = useStore(), [state, setState] = useState<'idle' | 'busy' | string>('idle');
+  const { demo, list, add, base } = useStore(), member = useMember(), [state, setState] = useState<'idle' | 'busy' | string>('idle');
   const mine = list?.items.find(item => codesOf(item).includes(asin));
-  async function watch() { setState('busy'); try { await add(asin, {}); setState('idle'); } catch (failure) { setState(message(failure)); } }
+  async function watch() { if (demo) { setState('demo'); return; } setState('busy'); try { await add(address(asin), {}); setState('idle'); } catch (failure) { setState(message(failure)); } }
   return <li><span className="option-name">{name}</span>{price !== null && <span className="option-price">{inr(price)}</span>}{asin === current ? <span className="option-this">This one</span> : mine ? <a href={`${base}/${mine.id}`}>Open it</a>
     : <button className="button button-line" disabled={state === 'busy'} aria-label={`Watch ${name} too`} onClick={() => void watch()}>{state === 'busy' ? 'Adding…' : 'Watch this too'}</button>}
-    {state !== 'idle' && state !== 'busy' && <Notice tone="error">{state}</Notice>}</li>;
+    {state === 'demo' ? <Notice>The demo has only these products. {member ? <a href="#/products">Add it to your own list</a> : <><a href="#/register">Create a free account</a> to watch it</>}.</Notice> : state !== 'idle' && state !== 'busy' && <Notice tone="error">{state}</Notice>}</li>;
 }
 function Options({ product, source, options, more }: { product: Product; /** The version on this page. With two shops it is Amazon's, whatever shop is cheaper. */ source: string; options: Found['options']; more: More | null }) {
   const own = product.shops.find(shop => shop.asin === source) ?? product, prices = new Map(more?.versions.map(version => [version.asin, version.price])), price = (asin: string) => asin === source ? own.available ? own.price : null : prices.get(asin) ?? null;
@@ -100,7 +101,7 @@ function Options({ product, source, options, more }: { product: Product; /** The
   return <section className="versions wrap"><h2>Other versions</h2>{rows(some.slice(0, 6))}{some.length > 6 && <details className="more-of"><summary>{some.length - 6} more</summary>{rows(some.slice(6))}</details>}{more && prices.size > 0 && <p className="small">Prices read {ago(more.at)}. Watch a version to have it checked every day.</p>}</section>;
 }
 /** Everything the shop's own page says about the product. Parts without an answer are left out. */
-export function FullDetails({ product, found, whole = true }: { product: Product; found: Found; whole?: boolean }) {
+export function FullDetails({ product, found }: { product: Product; found: Found }) {
   const { photos, features, about, stars, bought, rank, seller, sellers, delivery, options, more } = found, source = found.source || product.asin;
   // Some sellers fill in the shop's own product number as a model name.
   const specs = found.specs.filter(([, value]) => !/^b0[a-z0-9]{8}$/i.test(value));
@@ -111,7 +112,7 @@ export function FullDetails({ product, found, whole = true }: { product: Product
   // A shop can send pictures alone. All that is known then stands beside smaller photos, so they never face an empty half of the page.
   const text = features.length > 0 || about !== null, alone = photos.length > 0 && !text && !beside;
   return <>
-    {(photos.length > 0 || text) && <section className={alone ? 'full full-alone wrap' : 'full wrap'}><Gallery whole={whole} photos={photos} name={shortName(product)} />{alone && <div className="full-words">{!buyers && !shop && <div><h2>Photos</h2><p className="full-name">{product.name ? tidy(product.name) : shortName(product)}</p></div>}{buyers && <Buyers product={product} found={found} />}{shop && <Shop product={product} found={found} />}</div>}{(text || beside) && <div className="full-words">{text && <><h2>About this product</h2><Whole product={product} />{about && <p className="full-about">{about}</p>}{features.length > 0 && <ul>{features.map(text => <li key={text}>{text}</li>)}</ul>}</>}{beside && <Specs specs={specs} />}</div>}</section>}
+    {(photos.length > 0 || text) && <section className={alone ? 'full full-alone wrap' : 'full wrap'}><Gallery photos={photos} name={shortName(product)} />{alone && <div className="full-words">{!buyers && !shop && <div><h2>Photos</h2><p className="full-name">{product.name ? tidy(product.name) : shortName(product)}</p></div>}{buyers && <Buyers product={product} found={found} />}{shop && <Shop product={product} found={found} />}</div>}{(text || beside) && <div className="full-words">{text && <><h2>About this product</h2><Whole product={product} />{about && <p className="full-about">{about}</p>}{features.length > 0 && <ul>{features.map(text => <li key={text}>{text}</li>)}</ul>}</>}{beside && <Specs specs={specs} />}</div>}</section>}
     {!alone && (buyers || shop) && <section className="pair wrap">{buyers && <Buyers product={product} found={found} />}{shop && <Shop product={product} found={found} />}</section>}
     {more && (more.topics.length > 0 || more.returned) && <Topics more={more} />}
     {/* The first quick answer has no comments. The next check brings them, within about an hour. */}

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { flushSync } from 'react-dom';
-import { answer, byCloseness, inr, readAmount, shortName, summary } from './answer';
+import { answer, byCloseness, day, readAmount, shortName, summary } from './answer';
 import { demoDate, demoProducts } from './demo-data';
 import { Footer, Header, Scene, useMember, Waiting } from './Frame';
-import { orders, savedOrder, saveOrder, type Order } from './list';
+import { orders, type Order } from './list';
 import { BoughtLink } from './Bought';
 import { calm, Notice, Photo } from './parts';
 import { message, useStore } from './source';
@@ -51,10 +51,11 @@ function toForm() {
   field?.scrollIntoView({ behavior: calm() ? 'instant' : 'smooth', block: 'center' }); field?.focus({ preventScroll: true });
 }
 export function Products() {
-  const member = useMember(), { demo, sample, base, list, error, reload, history } = useStore(), [order, setOrder] = useState(savedOrder);
+  const member = useMember(), { demo, sample, base, list, error, reload, history, order: firstOrder, keepOrder } = useStore(), [order, setOrder] = useState(firstOrder);
+  const reset = () => { reload(); setOrder('closest'); };
   function arrange(next: Order) {
     const show = () => flushSync(() => setOrder(next));
-    saveOrder(next);
+    keepOrder(next);
     // The cards travel to their new rows, each in one piece.
     if (!document.startViewTransition || calm()) { show(); return; }
     const page = document.documentElement; page.classList.add('sorting');
@@ -66,17 +67,17 @@ export function Products() {
   const { items, capacity } = list, total = summary(items), stopped = items.filter(item => item.stopped).length;
   const waiting = items.filter(item => ['near', 'wait'].includes(answer(item).tone)), next = [...waiting].sort(byCloseness)[0];
   if (!items.length && !demo) return <Scene title="What do you want to buy?" words="Paste a link and name your price. You’ll get a message when it’s time to buy." head={head} beside={<AddProduct first />}><BoughtLink />{error && <Notice tone="error">{error}</Notice>}</Scene>;
-  if (!items.length) return <Scene title="Nothing left to watch." words="You removed every product. Reset the demo to get them back." tone="none" head={head}><div className="actions"><button className="button" onClick={reload}>Reset the demo</button>{member ? <a className="button button-line" href="#/products">Open my products</a> : <a className="button button-line" href="#/register">Create a free account</a>}</div></Scene>;
+  if (!items.length) return <Scene title="Nothing left to watch." words="You removed every product. Reset the demo to get them back." tone="none" head={head}><div className="actions"><button className="button" onClick={reset}>Reset the demo</button>{member ? <a className="button button-line" href="#/products">Open my products</a> : <a className="button button-line" href="#/register">Create a free account</a>}</div></Scene>;
   return <><div className="board">
       {head}
       <main id="main" className="board-main"><h1 tabIndex={-1} className="headline">{total.words}</h1>
-        <div className="board-line"><p>{next ? `${total.tone === 'buy' ? 'Next closest' : 'Closest'}: ${shortName(next)}. It is ${inr(next.price! - next.target!)} above your target.` : stopped ? 'You can still check a price yourself, on its page.' : 'Prices are checked two to four times a day.'}{demo && ' Demo with sample targets.'}</p>{!demo && <div className="actions">{items.length < capacity && <button className="button" onClick={toForm}>Add a product</button>}<BoughtLink /></div>}</div></main>
+        <div className="board-line"><p>{next ? `${total.tone === 'buy' ? 'Next closest' : 'Closest'}: ${shortName(next)}. ${answer(next).detail}` : stopped ? 'You can still check a price yourself, on its page.' : 'Prices are checked two to four times a day.'}{demo && (sample ? ` Demo with prices of ${day(items[0].checked_at!)} and example targets.` : ' Demo with real prices and example targets.')}</p>{!demo && <div className="actions">{items.length < capacity && <button className="button" onClick={toForm}>Add a product</button>}<BoughtLink /></div>}</div></main>
     </div>
     {error && <div className="wrap"><Notice tone="error">{error} The list below may be out of date.</Notice></div>}
     {!demo && <Reach stopped={stopped > 0} />}
     {items.length > 1 && <div className="sort wrap"><span id="sort-by">Sort by</span><div className="choices" role="group" aria-labelledby="sort-by">{orders.map(({ id, name }) => <button key={id} type="button" aria-pressed={order === id} onClick={() => arrange(id)}>{name}</button>)}</div></div>}
     <Strips products={items} order={order} sample={sample} whole={!demo} history={history} href={item => `${base}/${item.id}`} />
-    {demo ? <section className="after wrap"><div><h2>This is a demo.</h2><p>{sample ? `The names, photos and prices are from Amazon.in and Flipkart on ${demoDate}. The targets, PIN codes and price history are samples.` : 'The prices and their history are real, from the same tracker you would use. The targets are samples.'} Nothing you change here is saved.</p></div><div className="actions">{member ? <a className="button" href="#/products">Open my products</a> : <a className="button" href="#/register">Create a free account</a>}<button className="button button-line" onClick={reload}>Reset the demo</button></div></section>
+    {demo ? <section className="after wrap"><div><h2>This is a demo.</h2><p>{sample ? `The names, photos and prices are from Amazon.in and Flipkart on ${demoDate}. The targets, PIN codes and price histories are examples.` : 'The prices and their history are real, from the same tracker you would use. The targets are examples.'} Nothing you change here is saved.</p></div><div className="actions">{member ? <a className="button" href="#/products">Open my products</a> : <a className="button" href="#/register">Create a free account</a>}<button className="button button-line" onClick={reset}>Reset the demo</button></div></section>
       : <><section className="after wrap">{items.length < capacity ? <AddProduct first={false} /> : <FullList capacity={capacity} />}</section></>}
     <Footer />
   </>;

@@ -123,6 +123,8 @@ def verdict(product, good):
     """Its colour and one sentence. The page says the same (frontend/src/site/SharedPage.tsx)."""
     if product.checked_at is None or not product.available or product.price is None:
         return 'none', 'There is no price right now.' if product.checked_at else 'The first price is on its way.'
+    if cards.outdated(product):
+        return 'none', f'This price is from {cards.date(product.checked_at)}, so it can be another one now.'
     return {
         'lowest': ('buy', f'The lowest price in {good.days} days.'), 'low': ('buy', 'Less than it usually costs.'),
         'usual': ('wait', 'About what it usually costs.'), 'high': ('wait', 'More than it usually costs.'),
@@ -166,6 +168,7 @@ def pages(index, engine, origin):
     """The page and its preview picture. The page is the usual one with its title and preview filled in."""
     routes = APIRouter()
     plain = re.sub(r'<title>.*?</title>|<meta name="description"[^>]*>', '', index, flags=re.S)
+    plain = re.sub(r'<noscript>.*?</noscript>', '<noscript>BuyYet needs JavaScript to show this price.</noscript>', plain, flags=re.S)  # Those words belong to the home page.
 
     def look(code):
         with session_scope(build_session_factory(engine())) as session:

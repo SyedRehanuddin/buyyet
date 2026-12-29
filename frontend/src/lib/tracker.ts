@@ -6,6 +6,7 @@ export interface AtShop {
   asin: string; url: string; price: number | null; list_price: number | null; available: boolean | null; checked_at: string | null; failed_checks: number;
   /** An old price is shown, but never called the cheaper one. */ fresh: boolean; /** The colour or size, when the shop names it. */ chosen: [string, string][];
 }
+export interface AtPin { price: number; asin: string; at: string }
 /** With two shops, the code, address, price and stock are those of the better one. Name and photo stay the same. */
 export interface Product {
   id: string; asin: string; url: string; name: string | null; image_url: string | null;
@@ -16,7 +17,10 @@ export interface Product {
   /** The code in the address of its public page, while there is one. */ share: string | null;
   /** Both, the first one first. Empty while it is followed at one shop. */ shops: AtShop[];
   /** Not checked by itself any more, because no message can reach this person. */ stopped: boolean;
+  /** What the last message said about this person's own PIN code, while that holds and is not what everybody pays. */ pin_price: AtPin | null;
+  /** At the target for everybody, but not at this person's PIN code. */ pin_refused: boolean;
   /** It never had a price and never will: the link opens another product or none. */ wrong_link: boolean;
+  /** Only the demo's own examples. Their date is on the page, and they never get old. */ sample?: boolean;
 }
 export interface Point { checked_at: string; price: number | null; available: boolean }
 /** The prices at one shop. */
@@ -75,7 +79,8 @@ const words = (value: unknown): string | null => {
 const code = /^(?:[A-Z0-9]{10}|itm[a-z0-9]{13}(?:-[A-Z0-9]{16})?)$/;
 /** The code alone says which shop a product is from. */
 export const shopOf = (asin: string) => asin.startsWith('itm') ? 'Flipkart' as const : 'Amazon' as const;
-const address = (asin: string) => shopOf(asin) === 'Flipkart' ? 'https://www.flipkart.com/product/p/' + asin.replace('-', '?pid=') : 'https://www.amazon.in/dp/' + asin;
+/** The page of a product at its shop. */
+export const address = (asin: string) => shopOf(asin) === 'Flipkart' ? 'https://www.flipkart.com/product/p/' + asin.replace('-', '?pid=') : 'https://www.amazon.in/dp/' + asin;
 /** Every code a product is followed under. */
 export const codesOf = ({ asin, shops }: Pick<Product, 'asin' | 'shops'>) => shops.length ? shops.map(shop => shop.asin) : [asin];
 /** Changes with every check at any of its shops. */
@@ -98,6 +103,12 @@ function atShop(value: unknown): AtShop {
   const asin = known(value.asin);
   return { asin, url: address(asin), price: number(value.price), list_price: number(value.list_price), available: value.available, checked_at: value.checked_at === null ? null : time(value.checked_at), failed_checks: number(value.failed_checks) ?? 0, fresh: value.fresh, chosen: chosen(value.chosen) };
 }
+function atPin(value: unknown): AtPin | null {
+  if (value === null || value === undefined) return null;
+  const price = record(value) ? number(value.price) : null;
+  if (!record(value) || price === null) throw unexpected();
+  return { price, asin: known(value.asin), at: time(value.at) };
+}
 function match(value: unknown): Match {
   if (!record(value) || typeof value.followed !== 'boolean' || value.available !== null && typeof value.available !== 'boolean') throw unexpected();
   const asin = known(value.asin);
@@ -110,7 +121,7 @@ export function product(value: unknown): Product {
     id: value.id, asin: value.asin, url: address(value.asin), name: words(value.name), image_url: photoUrl(words(value.image_url)), cutout: cutoutUrl(value.cutout),
     price: number(value.price), list_price: number(value.list_price), available: value.available, rating: number(value.rating),
     ratings_count: number(value.ratings_count), checked_at: value.checked_at === null ? null : time(value.checked_at), failed_checks: value.failed_checks,
-    lowest: number(value.lowest), highest: number(value.highest), pin: words(value.pin), target: number(value.target), paused: value.paused === true, share: shareCode(value.share), shops: listOf(value.shops ?? [], atShop), stopped: value.stopped === true, wrong_link: value.wrong_link === true,
+    lowest: number(value.lowest), highest: number(value.highest), pin: words(value.pin), target: number(value.target), paused: value.paused === true, share: shareCode(value.share), shops: listOf(value.shops ?? [], atShop), stopped: value.stopped === true, pin_price: atPin(value.pin_price), pin_refused: value.pin_refused === true, wrong_link: value.wrong_link === true,
   };
 }
 function productList(value: unknown): ProductList {
@@ -194,7 +205,7 @@ function choices(value: unknown): AlertChoices {
 /** Read without signing in. The product gets a made-up id and no settings, because it is nobody's in particular here. */
 export function shared(value: unknown): Shared {
   if (!record(value) || !record(value.product)) throw unexpected();
-  const nobody = { id: '00000000-0000-4000-8000-000000000000', failed_checks: 0, pin: null, target: null, paused: false, share: null, stopped: false, wrong_link: false };
+  const nobody = { id: '00000000-0000-4000-8000-000000000000', failed_checks: 0, pin: null, target: null, paused: false, share: null, stopped: false, pin_price: null, pin_refused: false, wrong_link: false };
   return { product: product({ ...value.product, ...nobody }), points: points(value.points), details: details(value.details), lines: lines(value.lines) };
 }
 export function createTracker(send: TrackerSend) {

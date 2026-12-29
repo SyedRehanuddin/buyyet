@@ -1,7 +1,7 @@
 import { photoUrl, type Details, type GoodPrice, type Point, type Product, type Update } from '../lib/tracker';
 import { demoHistory, demoProducts } from './demo-data';
 
-/** Read from Amazon.in on 24 December 2026 and shortened. The price answers and the changes come from the sample history. */
+/** Read from Amazon.in on 24 December 2026 and shortened. The price answers and the changes come from the example history. */
 const photos = (names: string) => names.split(' ').map(name => photoUrl(`https://m.media-amazon.com/images/I/${name}._SL1500_.jpg`)!);
 type Facts = Omit<Details, 'checked_at' | 'good_price' | 'more' | 'about' | 'chosen' | 'size_unknown' | 'source'>;
 const facts: Record<string, Facts> = {

@@ -18,7 +18,7 @@ from ..database.base import utc_now
 from ..database.models import User
 from ..database.session import build_session_factory, session_scope
 from .. import mail
-from . import audience, compare, cutouts, insight, limits, shops, telegram
+from . import at_pin, audience, compare, cutouts, insight, limits, shops, telegram
 from .checker import KEEP_TRYING, NEVER, SEND_ATTEMPTS, Checker, LimitReached, followed, is_reached
 from .models import TrackerAlert, TrackerDetail, TrackerEmail, TrackerFact, TrackerItem, TrackerPrice, TrackerShare, TrackerTelegram, TrackerWatch
 from .providers import CheckFailed, WrongLink, http_client, load_keys
@@ -59,6 +59,14 @@ class AtShop(BaseModel):
     chosen: list[tuple[str, str]] = []  # The colour or size, when the shop names it
 
 
+class AtPin(BaseModel):
+    """What the last message said about this person's own PIN code, while that holds. See at_pin.py."""
+    model_config = ConfigDict(from_attributes=True)
+    price: Decimal
+    asin: str
+    at: datetime
+
+
 class ProductView(BaseModel):
     """With two shops, `asin`, `url`, the prices and the stock are those of the better one. Name and photo stay the same."""
     id: UUID
@@ -82,6 +90,8 @@ class ProductView(BaseModel):
     share: str | None  # The code in the address of its public page, while there is one.
     shops: list[AtShop] = []  # Both, the first one first. Empty while there is only one.
     stopped: bool = False  # Not checked by itself any more, because no message can reach this person.
+    pin_price: AtPin | None = None
+    pin_refused: bool = False  # At the target for everybody, but not at this person's PIN code.
     wrong_link: bool = False  # It never had a price and never will, so only "Check now" tries again.
 
 
@@ -251,11 +261,11 @@ def product_code(words):
     short = None if shops.AMAZON.search(words) else shops.AMAZON_SHORT.search(words)
     found = shops.AMAZON.search(expand_short_link(short[0]) if short else words)
     code = found[1].upper() if found else words.strip()
-    if not shops.CODE.fullmatch(code):
-        code = code.upper()
-    if not shops.CODE.fullmatch(code):
+    if found or shops.is_flipkart(code) and shops.CODE.fullmatch(code):
+        return code
+    if not shops.is_typed_code(code.upper()):
         raise AuthFailure(422, 'That isn’t an Amazon or Flipkart product link. Open the product in the shop, then copy its address.')
-    return code
+    return code.upper()
 
 
 def owned(session, user_id, watch_id):
@@ -303,7 +313,7 @@ def views(session, rows):
             rating=rated.rating, ratings_count=rated.ratings_count, checked_at=top.checked_at, failed_checks=top.failures,
             lowest=low, highest=high, pin=watch.pin, target=watch.target_price, paused=watch.paused,
             share=shared.get(watch.id), shops=at_shops(session, items), stopped=not checked.issuperset(i.id for i in items),
-            wrong_link=top.next_check_at >= NEVER))
+            pin_price=at_pin.price(session, watch, items), pin_refused=at_pin.refused(watch, items), wrong_link=top.next_check_at >= NEVER))
     return found
 
 
@@ -526,19 +536,23 @@ def check_now(watch_id: UUID, token: str = Depends(require_token), tracker: Serv
         items = both(session, *owned(session, user_id, watch_id))
         ids = [item.id for item in items]
         # The first price of a new product comes by itself, so it is not one of the person's own checks. Once for each product.
-        first = all(item.checked_at is None and not item.failures for item in items) and limits.take(session, f'first-price:{watch_id}:{utc_now():%Y-%m-%d}', 1)
-        if not first and not limits.take(session, f'check-now:{user_id}:{utc_now():%Y-%m-%d}', limits.CHECK_NOW_PER_DAY):
+        today = f'{utc_now():%Y-%m-%d}'
+        first = all(item.checked_at is None and not item.failures for item in items) and limits.take(session, f'first-price:{watch_id}:{today}', 1)
+        if not first and not limits.take(session, f'check-now:{user_id}:{today}', limits.CHECK_NOW_PER_DAY):
             raise AuthFailure(429, f'You can use "Check now" {limits.CHECK_NOW_PER_DAY} times a day, and today’s are used up. The automatic checks go on.')
-        if not all([limits.take(session, f'check-now:all:{utc_now():%Y-%m-%d}', limits.CHECK_NOW_PER_DAY_ALL) for _ in ids]):
+        if not all([limits.take(session, f'check-now:all:{today}', limits.CHECK_NOW_PER_DAY_ALL) for _ in ids]):
             raise AuthFailure(429, 'Everyone together has used up today\'s "Check now". The next automatic check still comes.')
     with tracker.client() as client:
         checker = Checker(tracker.auth.engine, client, tracker.keys(), site=tracker.site(), out=log)
         with ThreadPoolExecutor(len(ids)) as pool:  # One answer can take a minute, so two shops are asked at once.
             failed = [error for error in pool.map(lambda id: look(checker, id), ids) if error]
         if len(failed) == len(ids):  # With two shops, one new price is worth showing.
+            if not first:
+                with tracker.scope() as session:
+                    limits.give_back_failed(session, f'check-now:{user_id}:{today}')
             raise failed[0]
-        checker.deliver()
-        checker.deliver_mail()
+        checker.deliver(again=False)
+        checker.deliver_mail(again=False)
         cutouts.start(tracker.scope, client, tracker.keys())
     with tracker.scope() as session:
         return views(session, [owned(session, user_id, watch_id)])[0]

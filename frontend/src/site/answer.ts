@@ -2,7 +2,7 @@ import { shopOf, type Product } from '../lib/tracker';
 
 export type Tone = 'wait' | 'near' | 'buy' | 'none';
 export interface Answer { tone: Tone; words: string; detail: string }
-type Priced = Pick<Product, 'price' | 'target' | 'available' | 'checked_at'> & Partial<Pick<Product, 'stopped' | 'failed_checks' | 'wrong_link'>>;
+type Priced = Pick<Product, 'price' | 'target' | 'available' | 'checked_at'> & Partial<Pick<Product, 'stopped' | 'failed_checks' | 'wrong_link' | 'sample' | 'pin' | 'pin_price' | 'pin_refused' | 'shops'>>;
 
 const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0, maximumFractionDigits: 2 });
 /** 4599 is ₹4,599 and 4599.5 is ₹4,599.50. */
@@ -10,13 +10,21 @@ export const inr = (value: number) => rupees.format(value).replace(/(\.\d)$/, '$
 export const plain = (value: number) => value.toLocaleString('en-IN', { maximumFractionDigits: 2 });
 
 const NEAR = 0.05, FAR = 0.3, OLD = 36 * 3_600_000;
-/** Checks have stopped and the last one was a while ago, so its price is no reason to buy or to wait. */
-export const outdated = ({ stopped, checked_at }: Pick<Priced, 'stopped' | 'checked_at'>) => stopped === true && checked_at !== null && Date.now() - Date.parse(checked_at) > OLD;
+/** Checks fail or have stopped and the last good one was a while ago, so its price is no reason to buy or to wait. The server says the same in the chat (cards.py). */
+export const outdated = ({ sample, checked_at }: Pick<Priced, 'sample' | 'checked_at'>) => !sample && checked_at !== null && Date.now() - Date.parse(checked_at) > OLD;
 /** What the last price is called: today's, unless it is too old for that or nobody can pay it now. */
-export const when = (product: Pick<Priced, 'stopped' | 'checked_at' | 'available'>) => outdated(product) ? 'on ' + day(product.checked_at!) : product.available === false ? 'last price' : 'today';
+export const when = (product: Pick<Priced, 'sample' | 'checked_at' | 'available'>) => product.sample || outdated(product) ? 'on ' + day(product.checked_at!) : product.available === false ? 'last price' : 'today';
+/** The price that the last message named for this person's own PIN code, with its date. */
+export function atPin({ pin, pin_price, target, shops }: Pick<Priced, 'pin' | 'pin_price' | 'target' | 'shops'>): string {
+  if (!pin_price) return '';
+  const gap = target === null ? null : pin_price.price - target;
+  return `${inr(pin_price.price)} at PIN ${pin}${shops?.length ? ' from ' + shopOf(pin_price.asin) : ''} on ${day(pin_price.at)}${gap === null ? '' : gap === 0 ? ', exactly your target' : `, ${inr(Math.abs(gap))} ${gap > 0 ? 'above' : 'below'} your target`}.`;
+}
+/** Whether only their PIN code has a price at the target. The chat says the same (cards.py). */
+export const onlyAtPin = ({ price, target, pin_price }: Pick<Priced, 'price' | 'target' | 'pin_price'>) => !!pin_price && target !== null && price !== null && pin_price.price <= target && target < price;
 export function answer(product: Priced): Answer {
   const { price, target, available, checked_at } = product;
-  if (checked_at !== null && outdated(product)) return price === null || available === false ? { tone: 'none', words: 'Sold out.', detail: `It was sold out on ${day(checked_at)}.` } : { tone: 'none', words: 'Old price.', detail: `This price is from ${day(checked_at)}.` };
+  if (checked_at !== null && outdated(product)) return price === null || available === false ? { tone: 'none', words: 'Sold out.', detail: `It was sold out on ${day(checked_at)}.` } : { tone: 'none', words: 'Old price.', detail: `This price is from ${day(checked_at)}. Look in the shop before you buy.` };
   if (checked_at === null && product.wrong_link) return { tone: 'none', words: 'Wrong link.', detail: 'It opens a different product or none at all, so there is no price.' };
   if (checked_at === null && product.stopped) return { tone: 'none', words: 'No price.', detail: 'Its price was never read.' };
   if (checked_at === null && product.failed_checks) return { tone: 'none', words: 'No price.', detail: 'It couldn’t be read yet. The next check tries again.' };
@@ -24,6 +32,8 @@ export function answer(product: Priced): Answer {
   if (available === false || price === null) return { tone: 'none', words: 'Sold out.', detail: 'You get a message when it is back in stock.' };
   if (target === null) return { tone: 'none', words: 'Your call.', detail: 'Set a target and this page answers for you.' };
   const gap = price - target;
+  if (onlyAtPin(product)) return { tone: 'buy', words: 'Buy it.', detail: atPin(product) };
+  if (gap <= 0 && product.pin_refused) return { tone: 'wait', words: 'Not yet.', detail: `It has reached your target, but not at PIN ${product.pin}.` };
   if (gap <= 0) return { tone: 'buy', words: 'Buy it.', detail: gap === 0 ? 'It is exactly at your target.' : `It is ${inr(-gap)} below your target.` };
   const near = gap / price <= NEAR;
   return {
@@ -33,7 +43,7 @@ export function answer(product: Priced): Answer {
 }
 /** Closest to buying first, then products without a target, then those without a price. */
 export const byCloseness = (a: Priced, b: Priced) => rank(a) - rank(b);
-const rank = (p: Priced) => p.price === null || p.available === false ? 3 : p.target === null || outdated(p) ? 2 : Math.min(1, (p.price - p.target) / p.price);
+const rank = (p: Priced) => p.price === null || p.available === false ? 3 : p.target === null || outdated(p) ? 2 : p.pin_refused ? 0.001 : Math.min(1, ((onlyAtPin(p) ? p.pin_price!.price : p.price) - p.target) / p.price);
 
 /** Amazon names carry the whole specification. Keep the part people say out loud. */
 export function shortName(product: Pick<Product, 'name' | 'asin'>): string {
@@ -77,12 +87,14 @@ export function ago(value: string, now = Date.now()): string {
 }
 export const day = (value: string | number) => new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' }).format(new Date(value));
 export const moment = (value: string | number) => new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(value));
-/** The headline over a list of products. */
+/** The whole date in India, where the shops are: "24 December 2026". */
+export const fullDay = (value: string | number) => new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date(value));
+/** The headline over a list of products. The built-in prices of the demo are from another day, so nothing is said about today then. */
 export function summary(products: Priced[]): { tone: Tone; words: string } {
-  const answers = products.map(answer), buy = answers.filter(a => a.tone === 'buy').length;
-  if (buy) return { tone: 'buy', words: buy === 1 ? 'One to buy today.' : `${['', '', 'Two', 'Three', 'Four', 'Five'][buy] ?? buy} to buy today.` };
+  const today = products.some(product => product.sample) ? '.' : ' today.', answers = products.map(answer), buy = answers.filter(a => a.tone === 'buy').length;
+  if (buy) return { tone: 'buy', words: `${['', 'One', 'Two', 'Three', 'Four', 'Five'][buy] ?? buy} to buy${today}` };
   if (answers.some(a => a.tone === 'near')) return { tone: 'near', words: 'Nearly there.' };
-  if (answers.some(a => a.tone === 'wait')) return { tone: 'wait', words: 'Nothing to buy today.' };
+  if (answers.some(a => a.tone === 'wait')) return { tone: 'wait', words: 'Nothing to buy' + today };
   return { tone: 'none', words: products.some(p => !p.stopped) ? 'Waiting for prices.' : 'Checks have stopped.' };
 }
 

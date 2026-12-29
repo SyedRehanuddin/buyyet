@@ -10,11 +10,12 @@ import re
 import secrets
 
 from PIL import Image, ImageOps
-from sqlalchemy import select, text as sql
+from sqlalchemy import select, text as sql, update
 
 from ..auth.security import token_digest
 from ..database.base import utc_now
-from .models import TrackerTelegram
+from . import limits
+from .models import TrackerAlert, TrackerTelegram
 from .providers import CheckFailed, Refused, request_json
 
 CODE_MINUTES = 15
@@ -74,15 +75,23 @@ def link(session, chat_id, code, *, switch=False):
     for other in others:
         other.chat_id = None
     row.chat_id, row.code_digest, row.code_expires_at = chat_id, None, None
+    leave_out_mailed(session, row.user_id)
     return 'linked'
+
+
+def leave_out_mailed(session, user_id):
+    """What came by email before the chat was connected is not told again there. Anything new goes both ways."""
+    old = session.scalars(select(TrackerAlert.id).where(TrackerAlert.user_id == user_id, TrackerAlert.sent_at.is_(None),
+        TrackerAlert.mailed_at.is_not(None)).with_for_update(skip_locked=True)).all()
+    session.execute(update(TrackerAlert).where(TrackerAlert.id.in_(old)).values(attempts=limits.SEND_ATTEMPTS))
 
 
 def read_links(session, client, token):
     """Only while the bot is off. Link every chat that pressed Start with a valid code. Returns the next update offset."""
     offset = None
-    for update in call(client, token, 'getUpdates', timeout=0, allowed_updates=['message']):
-        offset = update['update_id'] + 1
-        message = update.get('message') or {}
+    for news in call(client, token, 'getUpdates', timeout=0, allowed_updates=['message']):
+        offset = news['update_id'] + 1
+        message = news.get('message') or {}
         chat = message.get('chat') or {}
         match = re.fullmatch(r'/start ([A-Za-z0-9_-]{32})', message.get('text') or '')
         if match is None or chat.get('type') != 'private':
@@ -91,6 +100,7 @@ def read_links(session, client, token):
                                                            TrackerTelegram.code_expires_at > utc_now()))
         if row is not None:
             row.chat_id, row.code_digest, row.code_expires_at = chat['id'], None, None
+            leave_out_mailed(session, row.user_id)
     return offset
 
 

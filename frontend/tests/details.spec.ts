@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 
+const recent = new Date().toISOString(); // A price of a few days ago would be too old for an answer.
 const secure = 'https://localhost:5999', id = '11111111-2222-4333-8444-555555555551';
 const long = 'Kurzbezeichnungsunabhängigkeitserklärung'.repeat(4);
-const product = { id, asin: 'B0GQTSHLLR', url: '', name: 'OnePlus Nord Buds 4 Pro E518A', image_url: null, price: '4599.00', list_price: '9999.00', available: true, rating: '4.2', ratings_count: 3227, checked_at: '2026-12-23T16:14:44Z', failed_checks: 0, lowest: '4299.00', highest: '4999.00', pin: null, target: '4099.00' };
+const product = { id, asin: 'B0GQTSHLLR', url: '', name: 'OnePlus Nord Buds 4 Pro E518A', image_url: null, price: '4599.00', list_price: '9999.00', available: true, rating: '4.2', ratings_count: 3227, checked_at: recent, failed_checks: 0, lowest: '4299.00', highest: '4999.00', pin: null, target: '4099.00' };
 const good = { kind: 'low', days: 40, days_needed: 14, usual: '4799.00', lowest: '4299.00', highest: '4999.00', list_price_seen: false };
 const nothing = { checked_at: null, photos: [], features: [], specs: [], stars: null, bought: null, rank: null, seller: null, sellers: null, delivery: [], options: [], brand: null, path: [], good_price: { ...good, kind: 'none', days: 0, usual: null, lowest: null, highest: null, list_price_seen: null } };
 const full = { ...nothing, checked_at: product.checked_at, photos: ['a', 'b', 'gone'].map(name => `https://m.media-amazon.com/images/I/${name}._SL1500_.jpg`), features: ['Loud', long], specs: [...Array.from({ length: 11 }, (_, n) => [`Name ${n}`, `Value ${n}`]), [long, long]],
@@ -22,7 +23,7 @@ async function member(page: Page, baseURL: string, { details = full as object, u
     if (path.endsWith('/history')) return reply([{ checked_at: '2026-12-22T10:00:00Z', price: '4799.00', available: true }, { checked_at: '2026-12-23T10:00:00Z', price: '4599.00', available: true }]);
     if (path.endsWith('/details')) return reply(status === 200 ? details : {}, status);
     if (path.endsWith('/updates')) return reply(updates);
-    if (request.method() === 'POST') { const asin = request.postDataJSON().product as string; added.push(asin); return added.length > 1 ? reply({ detail: 'You can watch up to 5 products. Remove one first.' }, 409) : reply({ ...product, id: id.replace(/1$/, '2'), asin, name: null, target: null }, 201); }
+    if (request.method() === 'POST') { const link = request.postDataJSON().product as string, asin = link.split('/').at(-1)!; added.push(link); return added.length > 1 ? reply({ detail: 'You can watch up to 5 products. Remove one first.' }, 409) : reply({ ...product, id: id.replace(/1$/, '2'), asin, name: null, target: null }, 201); }
     return reply({ items: [item], capacity: 5, telegram_linked: true });
   });
   return added;
@@ -47,7 +48,21 @@ test('full product page: price answer, photos, buyers and other versions', async
   await expect(page.locator('.options').getByRole('link', { name: 'Open it' })).toHaveAttribute('href', '#/products/' + id.replace(/1$/, '2'));
   await page.locator('.options button').click();
   await expect(page.getByRole('alert')).toHaveText('You can watch up to 5 products. Remove one first.');
-  expect(added).toEqual(['B0GQTNXDYM', 'B0GQTNXDYX']);
+  expect(added).toEqual(['https://www.amazon.in/dp/B0GQTNXDYM', 'https://www.amazon.in/dp/B0GQTNXDYX']);
+});
+test('on the dark page a photo without a background lies on a card, and no other photo changes', async ({ page, baseURL }) => {
+  const photos = ['clear.png', 'white._SL1500_.jpg'].map(name => 'https://m.media-amazon.com/images/I/' + name);
+  await member(page, baseURL!, { details: { ...nothing, checked_at: product.checked_at, photos } });
+  await page.route('https://m.media-amazon.com/**', route => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"/>' }));
+  const ground = () => page.locator('.gallery-big').evaluate(big => getComputedStyle(big).backgroundColor);
+  for (const [theme, card] of [['dark', 'rgb(210, 204, 191)'], ['light', 'rgba(0, 0, 0, 0)']]) {
+    await page.goto(`${secure}/#/products/${id}`);
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    await page.getByRole('button', { name: 'Photo 1' }).click();
+    expect(await ground(), theme).toBe(card);
+    await page.getByRole('button', { name: 'Photo 2' }).click();
+    expect(await ground(), theme).toBe('rgba(0, 0, 0, 0)');
+  }
 });
 test('a shop that sends only pictures never fills the page with one of them', async ({ page, baseURL }) => {
   test.setTimeout(90_000);

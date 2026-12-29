@@ -191,6 +191,13 @@ def test_a_strangers_link_cannot_take_the_chat_without_a_yes(chat):
     assert [chat.world.call('POST', '/telegram/confirm', who).json()['linked'] for who in (0, 1)] == [False, True]
 
 
+def test_any_code_in_a_shared_link_is_added_and_a_word_is_not(chat):
+    connect(chat)
+    chat.write('https://www.amazon.in/dp/ABCDEFGHIJ')
+    assert [item['asin'] for item in items(chat)] == ['ABCDEFGHIJ']
+    assert 'product link' in chat.write('/add headphones')['text'] and len(items(chat)) == 1
+
+
 def test_a_shared_link_is_added_read_and_shown_with_its_photo(chat):
     connect(chat)
     chat.phone.more = MORE | {'image_url': 'https://m.media-amazon.com/images/I/a.jpg'}

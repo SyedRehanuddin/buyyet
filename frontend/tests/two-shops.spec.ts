@@ -74,6 +74,13 @@ test('both prices, both lines and the PIN code of a compared product', async ({ 
   await page.getByText('Every price change').click(); await expect(page.locator('.graph-table th')).toHaveText(['From', 'Amazon', 'Flipkart']);
   await fits(page);
 });
+test('a price that only the PIN code has leads to the shop that has it', async ({ page, baseURL }) => {
+  await member(page, baseURL!, { items: [{ ...pair, target: '880.00', pin_price: { price: '870.00', asin: amazon, at: '2026-12-27T06:00:00Z' } }] });
+  await page.goto(`${secure}/#/products/${id}`);
+  await expect(page.locator('.one-detail')).toHaveText('₹870 at PIN 700001 from Amazon on 27 Dec, ₹10 below your target.');
+  await expect(page.locator('.one-tools').getByRole('link', { name: 'Open on Amazon' })).toHaveAttribute('href', 'https://www.amazon.in/dp/' + amazon);
+  await fits(page);
+});
 test('one shop can go, after a question', async ({ page, baseURL }) => {
   const asked = await member(page, baseURL!, { items: [pair] });
   await page.goto(`${secure}/#/products/${id}`);

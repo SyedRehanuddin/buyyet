@@ -18,6 +18,7 @@ from backend.app import hosted
 from backend.app.auth.models import AuthSession, PasswordCredential
 from backend.app.auth.security import hash_password, token_digest
 from backend.app.database import migrations as m
+from backend.app.database.base import utc_now
 from backend.app.database.models import AccountStatus, User
 from backend.app.main import create_app
 from backend.app.tracker import limits, providers, showcase
@@ -43,6 +44,7 @@ class Internet:
         self.delivered = True  # By Flipkart, to the PIN code that is asked about.
         self.prices, self.names = {}, {}  # For one product code. A price of None is sold out.
         self.fuller, self.fuller_works, self.fuller_asked = {}, True, 0
+        self.unclear = set()  # Product codes whose everyday reply has no price.
         self.bright_works, self.serpapi_works, self.quick_price, self.shown = True, True, None, None  # shown: the product Amazon really opens
 
     def count(self, host):
@@ -71,6 +73,8 @@ class Internet:
             self.fuller_asked += fuller
             if fuller and not self.fuller_works:
                 return httpx2.Response(500, json={})
+            if asin in self.unclear and not fuller:
+                price = None
             return httpx2.Response(200, json=[{'asin': asin, 'title': self.names.get(asin, 'Test product'), 'final_price': price,
                                                'currency': 'INR', 'availability': stock} | self.more | (self.fuller if fuller else {})])
         local = self.pin_price or price
@@ -181,7 +185,7 @@ def test_one_check_serves_every_user_and_each_gets_their_own_alert(world):
     world.add(0, target='1000'); world.add(1, target='900'); world.add(2)
     for who in range(3):
         world.link(who)
-    assert world.run() == {'due': 1, 'checked': 1, 'failed': 0, 'alerts_sent': 1, 'alerts_waiting': 0,
+    assert world.run() == {'due': 1, 'checked': 1, 'failed': 0, 'stuck': 0, 'alerts_sent': 1, 'alerts_waiting': 0,
                            'emails_sent': 0, 'emails_waiting': 0}
     assert world.internet.count('api.brightdata.com') == 1
     assert [chat for chat, _ in world.internet.messages] == [100]
@@ -189,7 +193,7 @@ def test_one_check_serves_every_user_and_each_gets_their_own_alert(world):
     assert len(world.internet.messages) == 1  # The same price is not announced twice.
     world.internet.price = 890
     world.run()
-    assert sorted(chat for chat, _ in world.internet.messages[1:]) == [100, 101, 102]
+    assert sorted(chat for chat, _ in world.internet.messages[1:]) == [100, 101, 102], world.lines
 
 
 def test_products_belong_to_their_owner(world):
@@ -262,19 +266,21 @@ def test_flipkart_is_asked_whether_it_delivers_to_the_pin(world, monkeypatch):
     link = 'https://www.flipkart.com/x/p/itmfb2d6b6ac46c9'
     mine = world.add(product=link, target='950', pin=PIN).json(); world.link()
     assert mine['pin'] == PIN
+    world.internet.price, world.internet.delivered = 1500, False  # Far from the target, so the PIN code has its one look of the week.
     world.run()
+    assert world.internet.count('serpapi.com') == 1
     world.internet.price, world.internet.delivered = 940, False
     world.run(); world.run()
-    assert world.internet.messages == [] and world.internet.count('serpapi.com') == 1  # Not asked twice.
+    assert world.internet.messages == [] and world.internet.count('serpapi.com') == 2  # Not asked twice.
     world.internet.price, world.internet.delivered = 930, True
     world.run()
     (_, text), = world.internet.messages
-    assert f'Confirmed for PIN {PIN}' in text and '₹930.00' in text and world.internet.count('serpapi.com') == 2
+    assert f'Confirmed for PIN {PIN}' in text and '₹930.00' in text and world.internet.count('serpapi.com') == 3
     assert world.internet.count('api.clair.im') == world.internet.count('api.amazonscraperapi.com') == 0
-    monkeypatch.setattr(limits, 'SERPAPI_PER_USER', 2)
+    monkeypatch.setattr(limits, 'SERPAPI_PER_USER', 3)
     world.internet.price = 900
     world.run()
-    assert f'Not confirmed for PIN {PIN}.' in world.internet.messages[1][1] and world.internet.count('serpapi.com') == 2
+    assert f'Not confirmed for PIN {PIN}.' in world.internet.messages[1][1] and world.internet.count('serpapi.com') == 3
 
 
 def test_checks_stop_before_the_free_credits_run_out(world, monkeypatch):
@@ -396,7 +402,26 @@ def test_the_first_price_of_a_new_product_is_free_once(world, monkeypatch):
     first, second = world.add().json()['id'], world.add(product=OTHER).json()['id']
     assert world.call('POST', f'/products/{first}/check').status_code == 200
     world.internet.price = None
+    monkeypatch.setattr(limits, 'GIVEN_BACK_PER_DAY', 0)
     assert [world.call('POST', f'/products/{second}/check').status_code for _ in range(3)] == [502, 502, 429]
+
+
+def test_a_check_now_without_a_price_is_not_counted_a_few_times_a_day(world, monkeypatch):
+    monkeypatch.setattr(limits, 'CHECK_NOW_PER_DAY', 1)
+    watch = world.add().json()['id']; world.run()
+
+    def press():
+        return world.call('POST', f'/products/{watch}/check').status_code
+    world.internet.bright_works = False
+    assert [press() for _ in range(limits.GIVEN_BACK_PER_DAY)] == [502] * limits.GIVEN_BACK_PER_DAY
+    everybody = world.scalar(select(TrackerUsage.used).where(TrackerUsage.name == f'check-now:all:{utc_now():%Y-%m-%d}'))
+    assert everybody == limits.GIVEN_BACK_PER_DAY  # The lookups were made, so the limit of the whole site counts them.
+    assert [press(), press()] == [502, 429]  # The next failure is counted, so it cannot go on for ever.
+    with world.databases.application.begin() as c:
+        c.execute(delete(TrackerUsage).where(TrackerUsage.name.like('%check-now%')))
+    assert press() == 502
+    world.internet.bright_works = True
+    assert [press(), press()] == [200, 429]
 
 
 def test_several_accounts_together_cannot_use_up_the_free_checks(world, monkeypatch):
@@ -598,6 +623,72 @@ def test_the_fuller_reply_helps_when_the_everyday_one_has_no_price(world, monkey
     monkeypatch.setattr(limits, 'FULLER_PER_DAY', 0)
     asked = world.internet.fuller_asked
     assert world.run()['failed'] == 1 and world.internet.fuller_asked == asked
+
+
+def test_an_everyday_reply_without_a_price_is_asked_again_in_full(world, monkeypatch):
+    """Bright Data's everyday reply never shows the price of some phones, and its fuller one does."""
+    world.add(target='950', pin=PIN); world.add(product=OTHER, target='1'); world.link(); world.run(); world.run()
+    internet, bright = world.internet, lambda: (world.internet.count('api.brightdata.com'), world.internet.fuller_asked)
+    internet.unclear, internet.price, before = {ASIN}, 940, bright()
+    result = world.run()
+    assert (result['checked'], result['failed']) == (2, 0) and bright() == (before[0] + 3, before[1] + 1)
+    (_, text), = internet.messages
+    assert '₹940.00' in text and f'Confirmed for PIN {PIN}' in text  # Still asked about, as before every alert.
+    assert world.scalar(select(TrackerUsage.used).where(TrackerUsage.name == f'brightdata:{providers.month()}')) == bright()[0]
+    # When the fuller one fails too, nothing changes but the failure count, and it is one request more and no loop.
+    internet.fuller_works, internet.price, before = False, 900, bright()
+    assert world.run()['failed'] == 1 and bright() == (before[0] + 3, before[1] + 1) and len(internet.messages) == 1
+    item = next(one for one in world.call('GET', '/products').json()['items'] if one['asin'] == ASIN)
+    assert (item['price'], item['failed_checks']) == ('940.00', 1)
+    # The limit of the day counts these too.
+    internet.fuller_works, before = True, bright()
+    monkeypatch.setattr(limits, 'FULLER_PER_DAY', bright()[1])
+    assert world.run()['failed'] == 1 and bright() == (before[0] + 2, before[1])
+
+
+def test_only_a_reply_without_a_price_is_asked_again(world):
+    world.add(); world.add(product=FLIPKART); world.run(); world.run()
+    world.internet.bright_works, before = False, world.internet.count('api.brightdata.com')
+    assert world.run()['failed'] == 2 and world.internet.count('api.brightdata.com') == before + 2  # During an outage it would only cost more.
+    world.internet.bright_works, world.internet.flipkart_more = True, {'availability': 0}
+    asked = world.internet.fuller_asked
+    assert world.run()['failed'] == 1 and world.internet.fuller_asked == asked  # Flipkart has no fuller reply.
+
+
+def test_a_product_without_a_price_for_a_day_is_counted_for_a_week(quick):
+    quick.internet.more = {'buybox_seller': 'A shop'}
+    quick.add(); quick.add(product=OTHER); quick.run()
+    quick.internet.unclear, quick.internet.fuller_works = {ASIN}, False
+
+    def read(**ago):
+        with quick.databases.application.begin() as c:
+            c.execute(update(TrackerFact).values(checked_at=datetime.now(UTC) - timedelta(**ago)))
+    read(hours=23)
+    result = quick.run()
+    assert (result['failed'], result['stuck']) == (1, 0)  # One missed check is not worth a message.
+    read(hours=25); older(quick, 11)
+    result = quick.run()
+    assert (result['failed'], result['stuck']) == (0, 1)  # The backup has a price, but it starts fewer alerts.
+    assert [line for line in quick.lines if 'over a day' in line] == [f'{ASIN}: no price from Bright Data for over a day.']
+    assert quick.checker().run() | {'due': 0, 'stuck': 1} == quick.checker().run()  # Also in a run that had nothing to check.
+    read(days=8)
+    assert quick.run()['stuck'] == 0
+    read(days=2)
+    quick.internet.fuller_works = True
+    assert quick.run()['stuck'] == 0
+
+
+def test_a_new_product_that_never_works_is_counted_and_a_wrong_link_is_not(world, monkeypatch):
+    world.add()
+    with world.databases.application.begin() as c:
+        c.execute(update(TrackerItem).values(created_at=datetime.now(UTC) - timedelta(days=2)))
+    world.internet.bright_works = False
+    assert world.run()['stuck'] == 1
+
+    def forwarded(client, key, asin, **options):
+        raise providers.WrongLink('Amazon opens a different product for this link')
+    monkeypatch.setattr(providers, 'brightdata', forwarded)
+    assert world.run()['stuck'] == 0  # The person was told, and it is not checked by itself any more.
 
 
 def test_a_bought_product_frees_its_place_and_tells_when_it_gets_cheaper(world):

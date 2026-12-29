@@ -85,7 +85,9 @@ p { text-wrap: pretty; }
 
 /* Home, opening */
 .hero-main { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); grid-template-rows: auto auto 1fr auto; column-gap: 40px; row-gap: 14px; padding: 14px var(--side) 30px; min-height: min(calc(100svh - 80px), 920px); }
-.hero h1 { grid-column: 1; font-size: clamp(1.333rem, 2.35vw, 2rem); font-weight: 700; line-height: 1.15; letter-spacing: -.015em; text-wrap: balance; }
+/* What the site is comes first, then the question that the big letters answer. */
+.hero-title { grid-column: 1; } .hero h1 { margin-bottom: 8px; font-size: 1.167rem; font-weight: 700; line-height: 1.3; text-wrap: balance; } .hero h1 span { font-weight: 500; white-space: nowrap; }
+.hero-question { font-size: clamp(1.333rem, 2.35vw, 2rem); font-weight: 700; line-height: 1.15; letter-spacing: -.015em; text-wrap: balance; }
 .hero-answer { grid-column: 1; container-type: inline-size; padding-block: 16px 20px; }
 .hero-answer .answer { font-size: min(28cqi, 26svh); margin-left: -.02em; }
 .hero-photo { position: relative; z-index: 1; grid-column: 2; grid-row: 1 / span 2; height: clamp(200px, 33svh, 320px); align-self: center; }
@@ -113,6 +115,8 @@ p { text-wrap: pretty; }
 .stage-box > svg { position: absolute; inset: 0 auto auto 0; width: calc(100% - var(--now)); height: 100%; }
 .stage-area { fill: var(--ink); opacity: .09; }
 .stage-line { fill: none; stroke: var(--ink); stroke-width: 4; vector-effect: non-scaling-stroke; stroke-linejoin: round; } .stage-busy { stroke-width: 1.5; }
+/* Between the line and today's label. As a real length the script reads it in pixels (Stage.tsx). */
+@property --gap { syntax: '<length>'; inherits: true; initial-value: 20px; }
 .stage { --now: var(--side); --gap: 20px; }
 .stage-dot { position: absolute; right: var(--now); top: calc(var(--today) * 1%); width: 18px; height: 18px; margin: -9px -9px 0 0; border-radius: 50%; background: var(--ink); }
 .stage-gap { position: absolute; right: calc(var(--now) - 1.5px); width: 3px; top: calc(min(var(--today), var(--goal)) * 1%); height: calc(max(var(--today) - var(--goal), var(--goal) - var(--today)) * 1%); background: var(--ink); }
@@ -156,7 +160,7 @@ p { text-wrap: pretty; }
 .answers li { display: flex; align-items: center; gap: 10px; } .answers li::before { content: ''; flex: none; width: 18px; height: 18px; border-radius: 5px; background: var(--tone); }
 .message figcaption { margin-top: 14px; font-size: 0.833rem; }
 .many { padding-top: clamp(72px, 9vw, 140px); }
-.many h2 { max-width: 14em; } .many .answers { margin-bottom: 40px; }
+.many h2 { max-width: 14em; } .many .answers { margin-bottom: 40px; } .many > .small { margin-top: 18px; }
 .past { padding-block: clamp(72px, 9vw, 140px); }
 .past h2 { max-width: 17em; }
 .past-words { display: grid; grid-template-columns: 1.9fr 1fr; gap: 20px 60px; align-items: end; margin-bottom: 44px; }
@@ -256,6 +260,7 @@ label { font-weight: 600; }
 .one { display: grid; grid-template-rows: auto 1fr; min-height: 100svh; }
 .one-main { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); grid-template-rows: auto auto auto minmax(205px, 1fr) auto; column-gap: 40px; padding: 0 var(--side) clamp(22px, 3.4svh, 40px); }
 .one-title { grid-column: 1; }
+.demo-tag { align-self: center; padding: 1px 9px; border-radius: 6px; background: var(--ink); color: #fff; font-size: .889rem; font-weight: 700; } .one-ways:has(.demo-tag) { column-gap: 18px; }
 .back { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
 .one h1 { font-size: clamp(1.444rem, 2.9vw, 2.444rem); font-weight: 700; line-height: 1.1; letter-spacing: -.018em; text-wrap: balance; }
 .one-answer { grid-column: 1; container-type: inline-size; margin-block: clamp(20px, 2.8svh, 36px) clamp(14px, 2.4svh, 30px); }
@@ -275,7 +280,8 @@ label { font-weight: 600; }
 .one-bare .one-stage { display: none; } .one-bare .one-tools { margin-top: clamp(22px, 4svh, 44px); }
 .amount { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 .amount-box { display: inline-flex; align-items: center; padding: 0 16px; min-height: 56px; border: 2px solid var(--ink); border-radius: 10px; background: rgb(255 255 255 / .4); font-size: 1.667rem; }
-.amount-box input { min-width: 0; width: auto; padding: 8px 0 8px 3px; border: 0; background: none; outline: none; }
+/* As wide as its digits. `size` counts in the letters of a thin font, which cut off the last digit of 22,999. */
+.amount-box input { min-width: 0; width: calc(var(--letters) * 1ch + 8px); padding: 8px 0 8px 3px; border: 0; background: none; outline: none; }
 .amount-box:focus-within { background: #fff; outline: 3px solid var(--ink); outline-offset: 2px; }
 .one-status { flex: 1 1 15em; order: 1; font-weight: 400; } .one-status .text-button { min-height: 32px; }
 .one-tools .actions { order: 2; }
@@ -420,18 +426,19 @@ label { font-weight: 600; }
   .account { margin-right: -8px; } .account-menu { right: 8px; top: calc(100% + 12px); }
   .brand { font-size: min(1.5rem, 7vw); gap: 9px; } .brand svg { width: 32px; height: 32px; }
   .hero-main { display: flex; flex-direction: column; min-height: 0; gap: 0; padding-bottom: 36px; }
-  .hero h1 { font-size: 1.278rem; padding-right: 10%; }
+  .hero h1 { margin-bottom: 4px; font-size: 1.056rem; } .hero-question { font-size: 1.278rem; padding-right: 10%; }
   .hero-answer { width: 100%; padding-block: 20px 0; }
   .hero-answer .answer, .one-answer .answer { font-size: min(34cqi, 21svh); }
-  .hero-photo .photo { height: 100%; } .hero-photo .photo-holder { width: min(88cqw, 100cqh * var(--ratio), var(--pixels) * 3); /* Room to come forward. */ } .hero-photo { height: clamp(125px, 19svh, 215px); margin-block: 26px 8px; align-self: stretch; order: 1; }
+  .hero-photo .photo { height: 100%; } .hero-photo .photo-holder { width: min(88cqw, 100cqh * var(--ratio), var(--pixels) * 3); /* Room to come forward. */ } .hero-photo { height: clamp(125px, 19svh, 215px); margin-block: 18px 4px; align-self: stretch; order: 1; }
   .ping { bottom: 0; padding: 11px 16px; font-size: 0.833rem; }
   .hero-stage { order: 3; height: 240px; margin-block: 0 20px; }
-  .hero-hint { order: 0; margin-top: 24px; padding: 0; } .hero-near { display: block; order: 3; min-height: 1.5em; margin-top: 24px; font-weight: 600; }
+  .hero-hint { order: 0; margin-top: 16px; padding: 0; } .hero-near { display: block; order: 3; min-height: 1.5em; margin-top: 24px; font-weight: 600; }
   .hero-pick { order: 4; justify-content: start; }
   .hero-pick > span { text-align: left; }
   .hero-offer { order: 2; gap: 14px; } .hero-offer p { flex-basis: 100%; font-size: 1.056rem; }
-  .stage { --gap: 32px; } .stage-line { stroke-width: 3; } .stage-busy { stroke-width: 1.2; }
-  .stage-handle { flex-wrap: wrap; gap: 0 6px; padding-inline: 12px 16px; } .stage-handle span { font-size: .85rem; }
+  .stage { --gap: max(32px, 1.85rem); /* Larger letters make the target higher, and it must not touch the label. */ } .stage-line { stroke-width: 3; } .stage-busy { stroke-width: 1.2; }
+  /* The words stand under the amount, so the handle leaves the middle of the line free, where the lowest price often is. */
+  .stage-handle { display: inline-grid; grid-template-columns: auto auto; column-gap: 6px; padding: 5px 16px 6px 12px; } .stage-handle svg { grid-row: 1 / span 2; margin-right: 2px; } .stage-handle :is(b, span) { grid-column: 2; } .stage-handle span { font-size: .8rem; line-height: 1.15; }
   .versus-row { grid-template-columns: minmax(0, 1fr); } .versus-row li { min-height: 170px; padding: 16px; } .versus-row strong { font-size: min(13vw, 4rem); }
   .tell, .past-words, .clock-words, .own-parts, .setting, .limits > .wrap, .limits dl > div { grid-template-columns: minmax(0, 1fr); }
   .tell { gap: 48px; } .steps ol { grid-template-columns: minmax(0, 1fr); gap: 22px; }
@@ -477,7 +484,7 @@ label { font-weight: 600; }
 /* The letters are tall and narrow. On a wide screen the words that belong to them stand beside them, on the same line, and not below. */
 @media (min-width: 62.5em) {
   .hero-main, .one-main { grid-template-columns: max-content minmax(0, 1fr) calc((100% - 80px) * .345); align-items: last baseline; }
-  .hero h1, .one-title, .hero-offer { grid-column: 1 / 3; }
+  .hero-title, .one-title, .hero-offer { grid-column: 1 / 3; }
   .hero-photo, .one-photo, .hero-pick { grid-column: 3; } .one-stage { grid-row: 4; } .one-tools { grid-row: 5; align-items: center; } :is(.hero-pick, .hero-offer) { align-self: center; }
   .hero-answer, .one-answer { grid-column: 1; grid-row: 2; container-type: normal; }
   .hero-answer .answer, .one-answer .answer { font-size: min(28svh, 14vw); } [data-tone='none'].one:not(.shared) .one-answer .answer { font-size: min(26svh, 11vw); }
@@ -491,10 +498,13 @@ label { font-weight: 600; }
   .past-words, .clock-words { grid-template-columns: fit-content(74%) minmax(0, 1fr); align-items: last baseline; } :is(.past, .versus, .clock, .many) h2 { max-width: none; } .past .past-words h2 { max-width: 8.5em; } .past-words p { max-width: 34em; }
   .door-words { container-type: inline-size; } .door .headline.short { white-space: nowrap; font-size: min(30svh, calc(100cqi / (var(--letters) * .42))); }
 }
+/* On a laptop the line that says what the site is takes its room from the big letters, so the buttons stay on the first screen. */
+@media (min-width: 62.5em) and (max-height: 820px) { .hero-answer .answer { font-size: min(26svh, 14vw); } }
+@media (min-width: 62.5em) and (max-height: 720px) { .hero-answer { padding-block: 6px 4px; } .hero-answer .answer { font-size: min(24svh, 14vw); } .hero-stage { min-height: 200px; } }
 .sorting .strip-answer { view-transition-name: var(--card); } .sorting .strip-answer :is(.photo, .photo-holder) { view-transition-name: none !important; }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .28s; }
 ::view-transition-group(*) { animation-duration: .42s; animation-timing-function: cubic-bezier(.3, .1, .2, 1); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
 /* A narrow phone has no room for Settings in the header, so it stands in the account menu there. */
-@media (max-width: 350px) { .top .button.top-narrow { display: none; } }
+@media (max-width: 350px) { .top .button.top-narrow:not(.top-always) { display: none; } .top.top-member .button.top-always { padding-inline: 7px; } }
 @media (max-width: 380px) { .top.top-member nav { gap: 0 10px; } .top nav a.top-settings.top-settings { display: none; } .top nav .account-settings.account-settings { display: flex; } .account-open[data-current] { border-color: var(--wait); } }

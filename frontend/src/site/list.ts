@@ -1,7 +1,7 @@
 import type { Product } from '../lib/tracker';
 import { answer, byCloseness, inr } from './answer';
 
-type Listed = Pick<Product, 'price' | 'target' | 'available' | 'checked_at' | 'highest'> & Partial<Pick<Product, 'stopped'>>;
+type Listed = Pick<Product, 'price' | 'target' | 'available' | 'checked_at' | 'highest'> & Partial<Pick<Product, 'stopped' | 'pin' | 'pin_price' | 'pin_refused' | 'shops'>>;
 const buyable = (p: Listed) => p.price !== null && p.available !== false;
 /** How far the price is under the highest one saved, from 0 to 1. */
 export const drop = (p: Listed) => buyable(p) && p.highest ? Math.max(0, 1 - p.price! / p.highest) : 0;
@@ -27,7 +27,7 @@ export function saveOrder(order: Order) {
 /** How far the price is from the target, in rupees and as the drop it needs. */
 export function distance(product: Listed): string {
   const { tone, detail } = answer(product);
-  if (tone !== 'wait' && tone !== 'near') return detail;
+  if (tone !== 'wait' && tone !== 'near' || product.pin_refused) return detail;
   const gap = product.price! - product.target!, percent = Math.round(gap / product.price! * 100);
   return `${inr(gap)} above your target. It has to drop ${percent < 1 ? 'less than 1' : Math.min(99, percent)}%.`;
 }

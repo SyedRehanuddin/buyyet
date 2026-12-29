@@ -8,6 +8,8 @@ import watch from './cut/watch.webp';
 const cutouts: Record<string, string> = { '61O3iMlnJIL': headphones, '61wdrz1rzKL': keyboard, '81ajv5zIjfL': lego, '711IzMtlmkL': speaker, '61ybeKQto8L': watch };
 /** Found by the code of the photo, so a new photo from the shop is never mixed up with an old one. */
 export const cutout = (url: string | null) => cutouts[/^https:\/\/m\.media-amazon\.com\/images\/I\/([^./]+)\./.exec(url ?? '')?.[1] ?? ''] ?? null;
+/** Whether a photo can have no background of its own. Its address says so, because the shops do not let a page read the photo itself. */
+export const canBeSeeThrough = (url: string) => /\.(png|webp)(\?|$)/i.test(url);
 
 /** The same as the filter in index.html, so the place around a photo has exactly its colour. */
 const WARM = [.984, .965, .918];

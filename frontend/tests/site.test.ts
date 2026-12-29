@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { answer, byCloseness, inr, lift, readAmount, ruler, shortName, tidy, summary, when } from '../src/site/answer';
-import { demoHistory, demoProducts, enoughForDemo, liveDemo, sampleTarget } from '../src/site/demo-data';
+import { answer, atPin, byCloseness, inr, lift, readAmount, ruler, shortName, tidy, summary, when } from '../src/site/answer';
+import { demoDate, demoHistory, demoProducts, enoughForDemo, exampleHistory, homeProducts, liveDemo, sampleTarget } from '../src/site/demo-data';
 import { readDemo } from '../src/site/source';
 import { distance, movement, sorted } from '../src/site/list';
 import { sparkLine } from '../src/site/Spark';
 import { needsAccount, siteRoute } from '../src/site/route';
 
-const seen = { price: 4599, target: 4099, available: true, checked_at: '2026-12-23T16:00:00Z' };
+const seen = { price: 4599, target: 4099, available: true, checked_at: new Date().toISOString() };
 describe('the answer', () => {
   it('lifts the photo as the target comes closer', () => {
     const at = (target: number | null, more = {}) => lift({ price: 1000, target, available: true, checked_at: seen.checked_at, ...more });
@@ -24,13 +24,37 @@ describe('the answer', () => {
     const hours = (n: number) => new Date(Date.now() - n * 3_600_000).toISOString();
     expect(answer({ ...seen, target: 4599, stopped: true, checked_at: hours(1) }).words).toBe('Buy it.'); // Just looked at by hand.
     expect(answer({ ...seen, target: 4599, stopped: true, checked_at: hours(50) })).toMatchObject({ tone: 'none', words: 'Old price.' });
-    expect(answer({ ...seen, target: 4599, stopped: false, checked_at: hours(50) }).words).toBe('Buy it.');
+    // Its checks fail, so nobody knows whether it still costs that.
+    expect(answer({ ...seen, target: 4599, stopped: false, failed_checks: 9, checked_at: hours(12 * 24) })).toMatchObject({ tone: 'none', words: 'Old price.' });
+    expect(answer({ ...seen, stopped: false, checked_at: hours(50) }).words).toBe('Old price.');
+    expect(answer({ ...seen, target: 4599, stopped: false, failed_checks: 3, checked_at: hours(35) }).words).toBe('Buy it.'); // A few missed checks
+    expect(when({ available: true, checked_at: hours(50) })).toMatch(/^on /);
+    expect(answer({ ...seen, target: 4599, sample: true, checked_at: hours(500) }).words).toBe('Buy it.'); // The demo's examples have a date of their own.
+    expect(summary([{ ...seen, target: 4599, checked_at: hours(50) }])).toMatchObject({ tone: 'none' });
     expect(answer({ ...seen, price: null, available: false, target: 4599, stopped: true, checked_at: hours(50) }).detail).toMatch(/^It was sold out on /);
     expect(summary([{ ...seen, target: 4599, stopped: true, checked_at: hours(50) }]).words).toBe('Checks have stopped.');
     expect([when({ ...seen, available: true }), when({ ...seen, available: false })]).toEqual(['today', 'last price']);
     expect(answer({ ...seen, target: null }).words).toBe('Your call.');
     expect(answer({ ...seen, price: null, available: null, checked_at: null }).words).toBe('Checking.');
     expect(answer({ ...seen, price: null, available: null, checked_at: null, failed_checks: 1 })).toMatchObject({ tone: 'none', words: 'No price.' });
+  });
+  it('says what the message said about the PIN code', () => {
+    const there = { price: 3990, asin: 'B0TESTAAA1', at: '2026-12-27T06:00:00Z' }, mine = { ...seen, pin: '700001', pin_price: there, pin_refused: false, shops: [] };
+    expect(answer(mine)).toEqual({ tone: 'buy', words: 'Buy it.', detail: '₹3,990 at PIN 700001 on 27 Dec, ₹109 below your target.' });
+    expect(distance({ ...mine, highest: 4999 })).toBe('₹3,990 at PIN 700001 on 27 Dec, ₹109 below your target.');
+    expect([lift(mine), summary([mine]).words]).toEqual(['scale(1.08)', 'One to buy today.']);
+    expect(answer({ ...mine, available: false }).words).toBe('Sold out.');
+    expect(answer({ ...mine, checked_at: new Date(Date.now() - 50 * 3_600_000).toISOString() }).words).toBe('Old price.');
+    // Above the target there too: the answer stays, and the page says the price beside it.
+    expect(answer({ ...mine, target: 3900 }).words).toBe('Not yet.');
+    expect(atPin({ ...mine, target: 3900 })).toBe('₹3,990 at PIN 700001 on 27 Dec, ₹90 above your target.');
+    expect(atPin({ ...mine, target: null })).toBe('₹3,990 at PIN 700001 on 27 Dec.');
+    expect(atPin(seen)).toBe('');
+    // At the target for everybody, but not for this PIN code. No message comes, so it is no reason to buy.
+    const refused = { ...seen, target: 5000, pin: '700001', pin_price: null, pin_refused: true, shops: [] };
+    expect(answer(refused)).toEqual({ tone: 'wait', words: 'Not yet.', detail: 'It has reached your target, but not at PIN 700001.' });
+    expect(distance({ ...refused, highest: 5999 })).toBe('It has reached your target, but not at PIN 700001.');
+    expect([seen, refused, mine].sort(byCloseness)).toEqual([mine, refused, seen]);
   });
   it('sorts and sums up a list', () => {
     const far = { ...seen, target: 3000 }, hit = { ...seen, target: 5000 }, open = { ...seen, target: null }, gone = { ...seen, available: false };
@@ -126,6 +150,30 @@ describe('demo and addresses', () => {
     expect(liveDemo([entry(72)])[0].product).toMatchObject({ id: 'lego', name: 'LEGO Ferrari SF-24', price: 2000 });
     const answers = [async () => new Response('[]'), async () => new Response('no', { status: 503 }), async () => { throw new Error('asleep'); }, async () => new Response('[{"odd":1}]')];
     for (const answer of answers) expect(await readDemo(new AbortController().signal, answer as typeof fetch)).toEqual([]);
+  });
+  it('has one price and one target for a product, on the home page and in the demo', () => {
+    expect(homeProducts().map(({ id, price, target }) => [id, price, target])).toEqual(demoProducts.map(({ id, price, target }) => [id, price, target]));
+    expect(homeProducts()[0]).toMatchObject({ id: 'headphones', price: 23499, target: 20999 }); expect(answer(homeProducts()[0]).words).toBe('Not yet.');
+    const now = new Date().toISOString(), real = demoProducts.map(item => ({ ...item, sample: undefined, price: item.price! - 100, checked_at: now }));
+    expect(homeProducts(real).map(({ id, price, target, checked_at }) => [id, price, target, checked_at])).toEqual(real.map(({ id, price, target }) => [id, price, target, now]));
+  });
+  it('opens the home page with real prices of these days, or with the built-in ones and their date', () => {
+    const now = new Date().toISOString(), real = demoProducts.map(item => ({ ...item, sample: undefined, checked_at: now }));
+    expect(homeProducts([{ ...real[0], price: null }, { ...real[1], available: false }, real[2], { ...real[3], checked_at: new Date(Date.now() - 40 * 3_600_000).toISOString() }, { ...real[4], id: 'b0unknown1' }]).map(item => item.id)).toEqual(['watch']);
+    expect(homeProducts([{ ...real[0], price: null }])).toEqual(homeProducts()); expect(homeProducts()[0].checked_at).toBe('2026-12-24T16:45:00Z'); expect(demoDate).toBe('24 December 2026');
+  });
+  it('ends an example history with the price and at the time of the product', () => {
+    const at = new Date(Date.now() - 3_600_000).toISOString();
+    for (const product of demoProducts) for (const price of [product.price!, product.price! + 200, 61]) {
+      const points = exampleHistory({ ...product, price, checked_at: at }), old = demoHistory(product.id);
+      expect([points.length, points.at(-1)!.price, points.at(-1)!.checked_at]).toEqual([old.length, price, at]); expect(points[0].price).toBe(old[0].price);
+      expect(points.filter((point, index) => point.price !== old[index].price && old[index].price !== product.price)).toEqual([]);
+    }
+  });
+  it('says today only about prices of today', () => {
+    const now = new Date().toISOString(), real = demoProducts.map(item => ({ ...item, sample: undefined, checked_at: now }));
+    expect(summary(demoProducts).words).toBe('Two to buy.'); expect(summary(real).words).toBe('Two to buy today.');
+    expect(summary(demoProducts.filter(item => item.id === 'keyboard')).words).toBe('Nothing to buy.'); expect(when(demoProducts[0])).toBe('on 24 Dec'); expect(when(real[0])).toBe('today');
   });
   it('knows its pages', () => {
     expect(siteRoute('')).toEqual({ page: 'home' }); expect(siteRoute('#/demo/lego')).toEqual({ page: 'demo-product', id: 'lego' });

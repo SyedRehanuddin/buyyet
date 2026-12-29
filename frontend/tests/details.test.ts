@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import type { GoodPrice, Update } from '../src/lib/tracker';
 import { demoProducts } from '../src/site/demo-data';
 import { demoDetails, demoUpdates } from '../src/site/demo-details';
-import { goodPrice } from '../src/site/good-price';
+import { goodPrice, usuallyLess } from '../src/site/good-price';
 import { dayName, joined, sentence } from '../src/site/changes';
 
 const good: GoodPrice = { kind: 'usual', days: 60, days_needed: 14, usual: 1000, lowest: 800, highest: 1200, list_price_seen: false, target: null, target_days: null };
-const words = (more: Partial<GoodPrice>, price: number | null = 1000, list_price: number | null = null) => goodPrice({ asin: 'B0GQTSHLLR', price, list_price }, { ...good, ...more });
+const words = (more: Partial<GoodPrice>, price: number | null = 1000, list_price: number | null = null) => goodPrice({ asin: 'B0GQTSHLLR', price, list_price, checked_at: new Date().toISOString() }, { ...good, ...more });
 const change: Update = { kind: 'price', at: '2026-12-23T10:00:00Z', product_id: null, name: null, before: 1000, after: 900, seller_before: null, seller: null, text: null, shop: null, status: null, by: [] };
 
 describe('is this a good price?', () => {
@@ -24,6 +24,36 @@ describe('is this a good price?', () => {
     expect(words({ list_price_seen: true }, 1000, 1200).crossed).toBeNull();
     expect(words({ list_price_seen: null }, 1000, 3000).crossed).toBeNull();
     expect(words({}, 1000, 1049).crossed).toBeNull(); // A few rupees are not worth a doubt.
+  });
+});
+describe('example prices', () => {
+  const at = '2026-12-24T16:45:00Z', example = (more: Partial<GoodPrice>, price = 1000) => goodPrice({ asin: 'B0GQTSHLLR', price, list_price: 3000, checked_at: at, sample: true }, { ...good, ...more });
+  it('never speak of checks, or of today', () => {
+    expect(example({ kind: 'low' }, 900)).toEqual({ words: 'Less than usual.', detail: 'In this example it usually costs ₹1,000. On 24 Dec it was 10% less.', crossed: 'Amazon crosses out ₹3,000. None of these example prices is that high.' });
+    expect(example({ kind: 'lowest' }, 800).detail).toBe('In this example it usually costs ₹1,000. On 24 Dec it was 20% less, the lowest of the example prices.');
+    expect(example({ kind: 'usual' }, 990).detail).toBe('In this example it usually costs ₹1,000, so the last price is about the same.');
+    for (const product of demoProducts) {
+      const { words, detail, crossed } = goodPrice(product, demoDetails(product.id).good_price);
+      expect([words, detail, crossed].join(' '), product.name!).not.toMatch(/today|checks|never|Too early/i); expect(detail).toContain('example');
+    }
+  });
+});
+describe('"Buy it" when it usually costs less', () => {
+  const now = new Date().toISOString(), seen = { price: 1100, target: 1200, available: true, checked_at: now }, high = { usual: 1000 };
+  it('is said together with the usual price', () => {
+    expect(usuallyLess(seen, high)).toBe('But it usually costs less, about ₹1,000.');
+    expect(usuallyLess({ ...seen, sample: true }, high)).toBe('But in this example it usually costs less, about ₹1,000.');
+  });
+  it('is not said when the price is usual, unknown, too old, above the target or refused at the PIN code', () => {
+    expect(usuallyLess({ ...seen, price: 1030 }, high)).toBe(''); expect(usuallyLess({ ...seen, price: 900 }, high)).toBe('');
+    expect(usuallyLess(seen, { usual: null })).toBe(''); // Fewer than 14 days of prices.
+    expect(usuallyLess({ ...seen, target: 1000 }, high)).toBe(''); expect(usuallyLess({ ...seen, target: null }, high)).toBe('');
+    expect(usuallyLess({ ...seen, checked_at: new Date(Date.now() - 40 * 3_600_000).toISOString() }, high)).toBe('');
+    expect(usuallyLess({ ...seen, pin: '700001', pin_refused: true }, high)).toBe(''); expect(usuallyLess({ ...seen, available: false }, high)).toBe('');
+  });
+  it('goes by the price at the PIN code when only that one reached the target', () => {
+    const only = (price: number) => ({ ...seen, target: 1050, pin: '700001', pin_price: { price, asin: 'B0GQTSHLLR', at: now } });
+    expect(usuallyLess(only(990), high)).toBe(''); expect(usuallyLess(only(1040), high)).toBe('But it usually costs less, about ₹1,000.');
   });
 });
 describe('what changed', () => {

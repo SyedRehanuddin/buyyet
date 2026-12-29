@@ -1,14 +1,15 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAuth } from '../app/auth';
 import { AuthError } from '../lib/browser-auth';
 import { codesOf, shared, type Details, type Line, type Match, type Point, type Product, type ProductList, type Purchase, type Shared, type Update, type WatchSettings } from '../lib/tracker';
 import { demoHistory, demoLines, demoProducts, enoughForDemo, liveDemo } from './demo-data';
 import { demoDetails, demoUpdates } from './demo-details';
+import { savedOrder, saveOrder, type Order } from './list';
 
 /** The same pages run on the signed-in account and on the demo. Only this object differs. */
 export interface Store {
   demo: boolean;
-  /** The prices and their history are a labelled sample, not read by the tracker. */
+  /** The built-in prices of one day with an example history, not what the tracker has read. */
   sample: boolean;
   base: string;
   list: ProductList | null;
@@ -36,6 +37,9 @@ export interface Store {
   forget: (id: string) => Promise<void>;
   setTelegram: (linked: boolean) => void;
   setEmail: (on: boolean) => void;
+  /** How the list is sorted. An account keeps it in this browser; the demo only until it is reset. */
+  order: () => Order;
+  keepOrder: (order: Order) => void;
 }
 const StoreContext = createContext<Store | null>(null);
 export function useStore(): Store {
@@ -100,11 +104,11 @@ export function AccountStore({ children }: { children: ReactNode }) {
     buy: async (id, paid, asin) => { const next = await guard(tracker.buy(id, paid, asin)); setList(old => old && { ...old, items: old.items.filter(item => item.id !== id) }); return next; },
     setTelegram: linked => { setList(old => old && { ...old, telegram_linked: linked, items: linked ? going(old.items) : old.items }); if (!linked) reload(); },
     setEmail: on => { setList(old => old && { ...old, email_alerts: on, items: on ? going(old.items) : old.items }); if (!on) reload(); },
+    order: savedOrder, keepOrder: saveOrder,
   }), [list, error, reload, history, details, lines, updates, bought, guard, tracker]);
   return <StoreContext value={store}>{children}</StoreContext>;
 }
 
-export const sampleHistory = async (id: string) => demoHistory(id);
 const refuse = () => Promise.reject(new AuthError('blocked', 'The demo products are fixed. Create a free account to track your own.'));
 /** The demo products the tracker really follows. Empty when it has none, or does not answer in time. */
 export async function readDemo(signal: AbortSignal, transport: typeof fetch = (...request) => fetch(...request)): Promise<Shared[]> {
@@ -120,12 +124,12 @@ export const askDemo = () => asked ??= readDemo(new AbortController().signal);
 /** `open` says that a demo page is shown, so the other pages ask the server for nothing. */
 export function DemoStore({ children, open }: { children: ReactNode; open: boolean }) {
   // null while it is not known yet whether there are real prices; an empty list means the sample is shown.
-  const [live, setLive] = useState<Shared[] | null>(null), [items, setItems] = useState<Product[] | null>(null), waiting = open && live === null;
+  const [live, setLive] = useState<Shared[] | null>(null), [items, setItems] = useState<Product[] | null>(null), waiting = open && live === null, order = useRef<Order>('closest');
   useEffect(() => {
     if (!waiting) return;
     let left = false;
-    // The samples are as good to try as the real prices, so nobody waits long for those.
-    void Promise.race([askDemo(), new Promise<Shared[]>(done => window.setTimeout(() => done([]), 1200))]).then(found => {
+    // The examples are as good to try as the real prices, so nobody waits long for those.
+    void Promise.race([askDemo(), new Promise<Shared[]>(done => window.setTimeout(() => done([]), 2500))]).then(found => {
       if (left) return;
       const use = enoughForDemo(found) ? found : [];
       setLive(use); setItems(use.length ? use.map(entry => entry.product) : demoProducts);
@@ -138,7 +142,7 @@ export function DemoStore({ children, open }: { children: ReactNode; open: boole
     return { sample: !real.size, start: real.size ? live!.map(entry => entry.product) : demoProducts, pointsOf, history: async (id: string) => pointsOf(id), details: async (id: string) => real.get(id)?.details ?? demoDetails(id), lines: async (id: string) => real.get(id)?.lines ?? demoLines(id) };
   }, [live]);
   const store = useMemo<Store>(() => ({
-    demo: true, sample, base: '#/demo', list: items && { items, capacity: start.length, telegram_linked: true, email_alerts: false, email_ready: false }, error: '', reload: () => setItems(start),
+    demo: true, sample, base: '#/demo', list: items && { items, capacity: start.length, telegram_linked: true, email_alerts: false, email_ready: false }, error: '', reload: () => { order.current = 'closest'; setItems(start); },
     history, details, lines, updates: async () => demoUpdates(items ?? [], pointsOf, sample),
     add: refuse, check: refuse, share: refuse, match: refuse, join: refuse, leave: refuse, buy: refuse, correct: refuse, forget: refuse, bought: async () => [],
     change: async (id, settings) => {
@@ -149,7 +153,7 @@ export function DemoStore({ children, open }: { children: ReactNode; open: boole
       return next;
     },
     remove: async id => { setItems(old => old && old.filter(item => item.id !== id)); },
-    setTelegram: () => {}, setEmail: () => {},
+    setTelegram: () => {}, setEmail: () => {}, order: () => order.current, keepOrder: next => { order.current = next; },
   }), [items, sample, start, pointsOf, history, details, lines]);
   return <StoreContext value={store}>{children}</StoreContext>;
 }

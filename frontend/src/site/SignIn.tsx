@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useAuth } from '../app/auth';
 import { AuthError, passwordHelp, validateCredentials } from '../lib/browser-auth';
-import { homeProducts } from './demo-data';
+import { demoProducts } from './demo-data';
 import { Scene } from './Frame';
 import { Notice, Photo } from './parts';
 
@@ -27,7 +27,7 @@ export function SignIn({ register }: { register: boolean }) {
     if (await (register ? auth.register(credentials) : auth.login(credentials)) && window.location.hash === here) window.location.hash = '#/products'; // Without a sign-in, that page leads to the form.
   }
   const error = problem || (!insecure && auth.error?.message);
-  return <Scene tone={register ? 'buy' : 'wait'} title={register ? 'Name your price.' : 'Sign in'} words={register ? 'Create an account, paste a product link and set a target. It\u00a0is\u00a0free.' : 'Then you see what to buy today.'}
+  return <Scene tone={register ? 'buy' : 'wait'} title={register ? 'Name your price.' : 'Sign in'} words={register ? 'Create an account, paste a product link and set a target. It is free for five products.' : 'Then you see what to buy today.'}
     beside={<form className="door-form" onSubmit={event => void submit(event)} aria-busy={auth.busy} aria-label={register ? 'Create account' : 'Sign in'}>
         {insecure ? <Notice>Accounts need the secure address, which starts with https. The demo works here.</Notice> : auth.notice ? <Notice>{auth.notice}</Notice> : null}
         <label>Email<input type="email" required autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={254} value={email} onChange={event => setEmail(event.target.value)} /></label>
@@ -39,5 +39,5 @@ export function SignIn({ register }: { register: boolean }) {
         {auth.needsCheck && !insecure && <button type="button" className="button button-line" disabled={auth.checking} onClick={() => void auth.refresh()}>{auth.checking ? 'Looking…' : 'Try again'}</button>}
         {register && <p className="small">By creating an account you accept the <a href="#/privacy">privacy and terms</a>.</p>}
         <p>{register ? 'Already have an account?' : 'New here?'} <a href={register ? '#/login' : '#/register'}>{register ? 'Sign in' : 'Create an account'}</a>, or <a href="#/demo">try the demo</a>.</p>
-      </form>}><div className="door-photos" aria-hidden>{homeProducts.map(item => <Photo key={item.id} product={item} morph={false} />)}</div></Scene>;
+      </form>}><div className="door-photos" aria-hidden>{demoProducts.map(item => <Photo key={item.id} product={item} morph={false} />)}</div></Scene>;
 }

@@ -17,7 +17,7 @@ import { AccountStore, DemoStore } from './source';
 import { Updates } from './Updates';
 import { useVisit } from './visit';
 
-const titles: Record<SiteRoute['page'], string> = { home: 'Is it a good price today?', welcome: 'Is it a good price today?', products: 'My products', product: 'Product', updates: 'What changed', bought: 'What you bought', settings: 'Settings', login: 'Sign in', register: 'Create account', forgot: 'Forgot password', reset: 'New password', email: 'Price alerts by email', demo: 'Demo', 'demo-updates': 'What changed in the demo', 'demo-product': 'Demo product', privacy: 'Privacy and terms', missing: 'Page not found' };
+const titles: Record<SiteRoute['page'], string> = { home: 'Price alerts for Amazon.in and Flipkart', welcome: 'Price alerts for Amazon.in and Flipkart', products: 'My products', product: 'Product', updates: 'What changed', bought: 'What you bought', settings: 'Settings', login: 'Sign in', register: 'Create account', forgot: 'Forgot password', reset: 'New password', email: 'Price alerts by email', demo: 'Demo', 'demo-updates': 'What changed in the demo', 'demo-product': 'Demo product', privacy: 'Privacy and terms', missing: 'Page not found' };
 function useHash() {
   const [hash, setHash] = useState(window.location.hash);
   useEffect(() => {
@@ -70,8 +70,11 @@ function Page({ route }: { route: SiteRoute }) {
 export function Site() {
   // A public page has a real address, because LinkedIn and WhatsApp cannot read what comes after a #.
   const place = /^\/p\/([^/]+)$/.exec(window.location.pathname);
+  // Any other address without a # was typed by hand. The server moves the known ones (hosted.py), and this one shows that there is nothing.
+  const typed = !place && window.location.pathname !== '/';
+  useEffect(() => { if (typed) window.location.replace('/#' + window.location.pathname); }, [typed]);
   useVisit(place ? 'shared' : null);
-  return place ? <SharedPage code={place[1]} /> : <Pages />;
+  return typed ? null : place ? <SharedPage code={place[1]} /> : <Pages />;
 }
 function Pages() {
   const auth = useAuth(), asked = siteRoute(useHash()), own = useMember() && asked.page === 'home', route: SiteRoute = own ? { page: 'products' } : asked, key = JSON.stringify(route), shown = useRef(key);

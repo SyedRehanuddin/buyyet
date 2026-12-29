@@ -93,9 +93,11 @@ def find(watch_id: UUID, data: Link, token: str = Depends(require_token), tracke
         with tracker.client() as client:
             checker = Checker(tracker.auth.engine, client, tracker.keys(), site=tracker.site(), out=log)
             failed = look(checker, other_id)
-            checker.deliver()  # Someone else may have been waiting for this price.
-            checker.deliver_mail()
+            checker.deliver(again=False)  # Someone else may have been waiting for this price.
+            checker.deliver_mail(again=False)
         if failed:
+            with tracker.scope() as session:
+                limits.give_back_failed(session, f'compare:{user_id}:{today}')
             raise failed
     with tracker.scope() as session:
         user_id = tracker.user(session, token)

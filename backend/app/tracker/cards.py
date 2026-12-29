@@ -7,7 +7,8 @@ from decimal import ROUND_FLOOR, Decimal, InvalidOperation
 from html import escape
 import re
 
-from . import limits
+from ..database.base import utc_now
+from . import compare, limits
 from .details import photo as known_photo
 from .insight import INDIA
 from .shops import code_in, shop, url as shop_url
@@ -17,8 +18,10 @@ NEAR, LOWER = Decimal('.05'), Decimal('.9')
 WEEK, NOW_SOLD_BY = 'Your week', 'Now sold by'  # How a weekly summary and a line about a new seller begin.
 IN_A_ROW = 5  # Number buttons that are still easy to press on a phone
 DOTS = {'buy': '🟢', 'near': '🟠', 'wait': '🟡', 'none': '⚪'}
+EVERYBODY = 'Without your PIN code'  # What a product costs that reached the target only at one PIN code.
 ELSEWHERE = 'On '  # How the line about the other shop begins: On Amazon: ₹4,599.
 CHEAPER = 'Cheaper than you paid'  # The one alert about a product that was bought, not watched.
+NOT_THERE = 'It has reached your target, but not at PIN {}.'  # Said in place of "Buy it", because no message comes either.
 PAUSED = ' 🔕'
 # Signs only show a state: the answer's colour, paused, on or off. Buttons and sentences are plain words.
 MINE, BACK, BOUGHT = 'My products', '« Back', 'I bought it'
@@ -72,29 +75,58 @@ def picture(address):
     return re.sub(r'(?:\._[^/]*_)?(\.(?:jpg|jpeg|png|webp))$', r'._SS360_CR-220,0,800,360_\1', address, flags=re.I)
 
 
+def outdated(product):
+    """The last price is too old to say anything about today, because its checks fail or have stopped."""
+    return product.checked_at is not None and not compare.is_fresh(product, utc_now())
+
+
 def answer(product):
     """The website's answer to "should I buy it today?": its colour, its words, and why."""
     if product.checked_at is None and product.wrong_link:
         return 'none', 'Wrong link.', 'It opens a different product or none at all. Remove it, and send me the link of the right one.'
     if product.checked_at is None:
         return ('none', 'No price yet.', 'I’ll try again at the next check.') if product.failed_checks else ('none', 'Checking.', 'The first price arrives with the next check.')
+    if outdated(product):
+        return 'none', *(('Sold out.', f'It was sold out on {date(product.checked_at)}.') if product.available is False or product.price is None
+                         else ('Old price.', f'This price is from {date(product.checked_at)}. Look in the shop before you buy.'))
     if product.available is False or product.price is None:
         return 'none', 'Sold out.', ('' if product.paused else 'You get a message when one of the shops has it again.' if product.shops
                                      else 'You get a message when it is back in stock.')
     if product.target is None:
         return 'none', 'Your call.', 'Set a target and I’ll answer for you.'
     gap = product.price - product.target
+    if at_pin_only(product):
+        return 'buy', 'Buy it.', at_my_pin(product)
+    if gap <= 0 and product.pin_refused:
+        return 'wait', 'Not yet.', NOT_THERE.format(product.pin)
     if gap <= 0:
         return 'buy', 'Buy it.', 'It is exactly at your target.' if gap == 0 else f'It is {inr(-gap)} below your target.'
     near = gap / product.price <= NEAR
     return 'near' if near else 'wait', 'Almost.' if near else 'Not yet.', f'It is {inr(gap)} above your target.'
 
 
+def pin_line(there, pin, target, two):
+    """What the last message said about the price at a PIN code. two: whether the shop has to be named."""
+    gap = None if target is None else there.price - target
+    away = '' if gap is None else ', exactly your target' if gap == 0 else f', {inr(abs(gap))} {"above" if gap > 0 else "below"} your target'
+    return f'{inr(there.price)} at PIN {pin}{f" from {shop(there.asin)}" if two else ""} on {date(there.at)}{away}.'
+
+
+def at_pin_only(product):
+    """Whether only this person's PIN code has a price at the target."""
+    return product.pin_price is not None and product.target is not None and product.pin_price.price <= product.target < product.price
+
+
+def at_my_pin(product):
+    return pin_line(product.pin_price, product.pin, product.target, product.shops)
+
+
 def closeness(product):
     """For sorting, as on the website: closest to buying first, then those without a target, then those without a price."""
     if product.price is None or product.available is False:
         return 3
-    return 2 if product.target is None else min(1, (product.price - product.target) / product.price)
+    price = product.pin_price.price if at_pin_only(product) else product.price
+    return 2 if product.target is None or outdated(product) else 0.001 if product.pin_refused else min(1, (price - product.target) / product.price)
 
 
 def good_price(product, found):
@@ -194,6 +226,8 @@ def product(p, found=None, note=None, busy=False):
     facts = []
     if p.price is not None:
         facts.append(f'{"Price" if p.available else "Last price"}: <b>{inr(p.price)}</b>{at_shop(p)}')
+    if p.pin_price is not None and not at_pin_only(p):  # Else the answer says it.
+        facts.append(at_my_pin(p))
     if other := other_shop(p):
         facts.append(other)
     if p.target is not None:
@@ -264,8 +298,12 @@ def in_list(p):
         return words
     if p.available is False or p.price is None:
         return words + (f' It was {inr(p.price)}.' if p.price is not None else '')
+    if outdated(p):
+        return f'{words} <b>{inr(p.price)}</b>{at_shop(p)} on {date(p.checked_at)}'
     if p.target is None:
         return f'{words} <b>{inr(p.price)}</b>{at_shop(p)}, no target yet'
+    if at_pin_only(p) or p.pin_refused:
+        return f'{words} <b>{inr(p.price)}</b>{at_shop(p)}. {answer(p)[2]}'
     gap = p.price - p.target
     return f'{words} <b>{inr(p.price)}</b>{at_shop(p)}, ' + ('exactly your target' if gap == 0 else f'{inr(abs(gap))} {"above" if gap > 0 else "below"} your target')
 
@@ -585,7 +623,7 @@ def read_week(message):
 
 def to_buy(words):
     """Whether a product in the weekly summary is at its target."""
-    return 'At your target.' in words or 'below your target.' in words
+    return ('At your target.' in words or 'below your target.' in words or ', exactly your target.' in words) and NOT_THERE.partition('{')[0] not in words
 
 
 def week_title(message):

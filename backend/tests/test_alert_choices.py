@@ -80,7 +80,8 @@ def test_the_summary_says_only_what_the_prices_show():
     assert choices.week_line(item(90, False), D(95), days(90), NOW) == 'Sold out. The last price was ₹90.'
     assert choices.week_line(item(None, False), None, [], NOW) == 'Sold out.'
     late = choices.week_line(item(90, checked=NOW - timedelta(days=3)), D(95), [], NOW)
-    assert late == '₹90. ₹5 below your target. Last checked 24 Dec, 10:30 AM.'
+    assert late == '₹90. Last checked 24 Dec, 10:30 AM.' and not cards.to_buy(late)  # Too old to say that it is time to buy.
+    assert cards.to_buy(choices.week_line(item(90, checked=NOW - timedelta(hours=30)), D(95), [], NOW))
 
 
 def test_the_seller_is_named_once_and_a_late_message_says_when_the_price_was_seen():

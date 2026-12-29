@@ -1,13 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
 
+const recent = new Date().toISOString(); // A price of a few days ago would be too old for an answer.
 const secure = 'https://localhost:5999', id = '11111111-2222-4333-8444-555555555551', other = id.replace(/1$/, '2'), long = 'Kurzbezeichnungsunabhängigkeitserklärung'.repeat(3);
-const product = { id, asin: 'B0GQTSHLLR', url: '', name: 'OnePlus Nord Buds 4 Pro E518A', image_url: null, price: '4599.00', list_price: '9999.00', available: true, rating: '4.2', ratings_count: 3227, checked_at: '2026-12-24T16:14:44Z', failed_checks: 0, lowest: '4299.00', highest: '4999.00', pin: null, target: null, share: null };
+const product = { id, asin: 'B0GQTSHLLR', url: '', name: 'OnePlus Nord Buds 4 Pro E518A', image_url: null, price: '4599.00', list_price: '9999.00', available: true, rating: '4.2', ratings_count: 3227, checked_at: recent, failed_checks: 0, lowest: '4299.00', highest: '4999.00', pin: null, target: null, share: null };
 const more = { at: '2026-12-24T10:00:00Z', returned: true,
   topics: [{ name: 'Sound quality', liked: 812, disliked: 96, about: 'Clear voices and strong bass.' }, { name: 'Value for money', liked: 410, disliked: 38, about: null }, { name: 'Connection', liked: 120, disliked: 101, about: long }, { name: 'Battery life', liked: 40, disliked: 188, about: 'Many say that it gets weaker after some months.' }],
   shops: [{ name: 'Clicktech Retail Private Ltd', price: '4599.00', rating: '4.4', ratings: 20331 }, { name: long, price: '4749.00', rating: null, ratings: null }], versions: [{ asin: 'B0GQTNXDYM', price: '4299.00' }] };
 const details = { checked_at: product.checked_at, photos: [], features: ['Loud'], specs: [], stars: [1, 0, 0, 0, 3], bought: 6000, rank: null, seller: 'Clicktech', sellers: 2, delivery: [], options: [{ asin: 'B0GQTNXDYM', name: 'Radiant Gray' }, { asin: 'B0GQTSHLLR', name: 'Raven Black' }, { asin: 'B0GQTNXDYX', name: 'Blue' }], brand: null, path: [], more,
   good_price: { kind: 'usual', days: 40, days_needed: 14, usual: '4599.00', lowest: '4299.00', highest: '4999.00', list_price_seen: null, target: '4399.00', target_days: 6 } };
-const purchase = { id: other, asin: 'B0GQTSHLLR', url: '', name: product.name, image_url: null, paid: '4399.00', bought_at: '2026-12-24T16:20:00Z', usual: '4599.00', lowest: '4299.00', highest: '4999.00', days: 40, price: '4199.00', available: true, checked_at: '2026-12-24T16:14:44Z', follow_until: '2099-01-03T10:00:00Z' };
+const purchase = { id: other, asin: 'B0GQTSHLLR', url: '', name: product.name, image_url: null, paid: '4399.00', bought_at: '2026-12-24T16:20:00Z', usual: '4599.00', lowest: '4299.00', highest: '4999.00', days: 40, price: '4199.00', available: true, checked_at: recent, follow_until: '2099-01-03T10:00:00Z' };
 
 async function member(page: Page, baseURL: string, { items = [product] as object[], found = details as object, bought = [] as object[], capacity = 60 } = {}) {
   const asked: [string, string, unknown][] = [], list = [...items], owned = [...bought];
@@ -50,7 +51,8 @@ test('what buyers write, what each shop and version costs, and a target to wait 
   for (const width of [1440, 768, 390, 320]) { await page.setViewportSize({ width, height: 900 }); await fits(page); }
 });
 test('a product whose buyers wrote nothing has no empty part', async ({ page, baseURL }) => {
-  await member(page, baseURL!, { found: { ...details, more: null } });
+  // An hour and a half after the details were read, the page no longer says that this may still come.
+  await member(page, baseURL!, { found: { ...details, checked_at: new Date(Date.now() - 2 * 3600_000).toISOString(), more: null } });
   await page.goto(`${secure}/#/products/${id}`);
   await expect(page.getByRole('heading', { name: 'Other versions' })).toBeVisible();
   await expect(page.locator('.topics, .shops, .option-price')).toHaveCount(0);

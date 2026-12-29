@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { demoProducts } from '../src/site/demo-data';
-import { cutout, edgeColour } from '../src/site/cutouts';
+import { canBeSeeThrough, cutout, edgeColour } from '../src/site/cutouts';
 
 const picture = (edge: number[], inside: number[], side = 10) => Array.from({ length: side * side }, (_, i) => { const x = i % side, y = Math.floor(i / side); return !x || !y || x === side - 1 || y === side - 1 ? edge : inside; }).flat();
 describe('photos', () => {
@@ -11,6 +11,10 @@ describe('photos', () => {
   it('reads the colour along the edge, as the warm filter shows it', () => {
     expect(edgeColour(picture([255, 255, 255, 255], [0, 0, 0, 255]), 10, 10)).toBe('rgb(251, 246, 234)');
     expect(edgeColour(picture([100, 100, 100, 255], [255, 255, 255, 255]), 10, 10)).toBe('rgb(98, 97, 92)');
+  });
+  it('knows from the address which photos can have no background', () => {
+    const mouse = 'https://rukminim1.flixcart.com/image/1000/1000/xif0q/mouse/x/w/w/logitech-enriched-transparent-original-imah3w7faw8sjj2f';
+    expect([mouse + '.png?q=90', mouse + '.webp', mouse + '.jpeg?q=90', 'https://m.media-amazon.com/images/I/71abcdefghi._SL800_.jpg'].map(canBeSeeThrough)).toEqual([true, true, false, false]);
   });
   it('leaves a see-through photo without a colour', () => expect(edgeColour(picture([0, 0, 0, 0], [9, 9, 9, 255]), 10, 10)).toBeNull());
 });
