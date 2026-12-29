@@ -281,7 +281,7 @@ def test_what_flipkart_says_about_a_product_is_kept():
     for wrong in (None, 'odd', [], ['odd'], [{'key': 'Brand'}], [{'key': None}], [{'key': 'Warranty of the product is limited to manufacturing defects only, for one year'}]):
         assert details.read_flipkart({'attributes': wrong}) == {}
     groups = [{'title': 'General', 'items': [{'name': 'Brand', 'value': 'Logitech'}, {'name': 'Color', 'value': 'Black'}, 'odd', {'name': None}]}, 'odd', {'items': None}]
-    assert details.read_serpapi({'description': text, 'specifications': groups}) == {'about': text, 'specs': [['Brand', 'Logitech'], ['Color', 'Black']]}
+    assert details.read_serpapi({'description': text, 'specifications': groups}) == {'about': text, 'specs': [['Brand', 'Logitech'], ['Color', 'Black']], 'aspects': []}
     long = details.about('A sentence that is not short at all. ' * 100)
     assert len(long) <= details.ABOUT and long.endswith('at all.')
     assert details.about('word ' * 1000).endswith('word…') and len(details.about('word ' * 1000)) <= details.ABOUT + 1
@@ -291,8 +291,38 @@ def test_what_flipkart_says_about_a_product_is_kept():
 
 def test_odd_extras_never_stop_a_quick_answer():
     for odd in (None, 5, 'x', [None], [5], {'a': None}):
-        assert details.read_scrapedo({name: odd for name in ('images', 'about_item', 'technical_details', 'sold_by', 'brand', 'category_path')}) in ({}, {'seller': 'x', 'brand': 'x'})
-        assert details.read_serpapi({name: odd for name in ('thumbnails', 'highlights', 'description', 'specifications', 'seller', 'brand', 'categories', 'variants')}) in ({}, {'brand': 'x', 'about': 'x'})
+        assert details.read_scrapedo({name: odd for name in ('images', 'about_item', 'technical_details', 'sold_by', 'brand', 'category_path', 'reviews_summary',
+            'customer_reviews', 'total_ratings', 'sales_volume', 'best_seller_rankings')}) in ({}, {'seller': 'x', 'brand': 'x'})
+        assert details.read_scrapedo({'reviews_summary': {'insights': odd}, 'best_seller_rankings': [odd]}) == {}
+        assert details.read_scrapedo({'reviews_summary': {'insights': [{'title': 'fit', 'mentions': odd}, {'title': odd, 'mentions': {'positive': 9, 'negative': odd}}]}}) == {}
+        assert details.read_serpapi({name: odd for name in ('thumbnails', 'highlights', 'description', 'specifications', 'seller', 'brand', 'categories', 'variants',
+            'ratings', 'feature_ratings')}) in ({'aspects': []}, {'brand': 'x', 'about': 'x', 'aspects': []})
+
+
+def test_the_first_answer_already_says_what_buyers_think():
+    """Shaped like the real answers of December 2026."""
+    summary = {'text': 'Customers love it.', 'insights': [
+        {'title': 'value for money', 'sentiment': 'positive', 'mentions': {'total': 88, 'positive': 62, 'negative': 26}, 'summary': 'Great value.', 'examples': []},
+        {'title': 'rare', 'mentions': {'positive': 1, 'negative': 2}, 'summary': 'Hardly anybody.'}]}
+    answer = {'reviews_summary': summary, 'customer_reviews': {'1 star': 5, '2 star': 2, '3 star': 5, '4 star': 17, '5 star': 71}, 'total_ratings': 23320,
+              'sales_volume': '7K+ bought in past month', 'best_seller_rankings': [{'category': 'Electronics', 'rank': 900}, {'category': 'Bluetooth Speakers', 'rank': 17}]}
+    assert details.read_scrapedo(answer) == {'more': {'topics': [{'name': 'Value for money', 'liked': 62, 'disliked': 26, 'about': 'Great value.'}]},
+        'stars': [1166, 466, 1166, 3964, 16557], 'bought': 7000, 'rank': {'place': 17, 'name': 'Bluetooth Speakers'}}
+    assert details.read_scrapedo({'sales_volume': '300+ bought in past month'}) == {'bought': 300}
+    for wrong in ({'1 star': 5}, {f'{star} star': 1 for star in range(1, 6)}, {f'{star} star': 90 for star in range(1, 6)}):
+        assert details.read_scrapedo({'customer_reviews': wrong, 'total_ratings': 100}) == {}  # Parts that make no whole
+    fuller = details.read_fuller({'other_sellers_prices': [{'seller_name': 'A', 'price': 5, 'condition': 'New'}]})
+    after = details.merge(details.read_scrapedo(answer), fuller)['more']
+    assert [topic['name'] for topic in after['topics']] == ['Value for money'] and len(after['shops']) == 1  # A reply without comments takes none away.
+
+
+def test_flipkart_buyers_rate_the_parts():
+    item = {'ratings': [{'stars': star, 'count': count} for star, count in ((1, 39), (2, 12), (3, 30), (4, 150), (5, 427))],
+            'feature_ratings': [{'name': 'Key Quality', 'rating': 4.4}, {'name': 'Size', 'rating': 0}, {'name': 'Camera'}, 'odd']}
+    seen = details.read_serpapi(item)
+    assert seen == {'stars': [39, 12, 30, 150, 427], 'aspects': [['Key Quality', 4.4]]}
+    assert details.read_serpapi({'ratings': item['ratings'][:4]}) == {'aspects': []}
+    assert details.merge(seen, {'seller': 'S'}) == seen | {'seller': 'S'}  # Bright Data does not have them.
 
 
 def test_errors_and_logs_never_show_the_key(caplog):

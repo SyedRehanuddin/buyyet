@@ -35,7 +35,7 @@ export interface ShopPrice { name: string; price: number; rating: number | null;
 /** Read every few days only, so it has its own time. */
 export interface More { at: string; topics: Topic[]; shops: ShopPrice[]; versions: { asin: string; price: number }[]; /** Amazon warns that buyers often send it back. */ returned: boolean }
 export interface Details {
-  checked_at: string | null; photos: string[]; features: string[]; /** Flipkart's text about it. */ about: string | null; specs: [string, string][]; /** People who gave 1, 2, 3, 4 and 5 stars. */ stars: number[] | null;
+  checked_at: string | null; photos: string[]; features: string[]; /** Flipkart's text about it. */ about: string | null; specs: [string, string][]; /** People who gave 1, 2, 3, 4 and 5 stars. */ stars: number[] | null; /** What Flipkart's buyers think of its parts, out of 5. */ aspects: [string, number][];
   bought: number | null; rank: { place: number; name: string } | null; seller: string | null; sellers: number | null; delivery: string[];
   options: { asin: string; name: string }[]; more: More | null; good_price: GoodPrice;
   /** The colour or size of a Flipkart product, when it names it. */ chosen: [string, string][]; /** Clothes and shoes: Flipkart does not say which size this is. */ size_unknown: boolean; /** The product all of this is from. Only the good price is about both shops. */ source: string;
@@ -182,6 +182,7 @@ function details(value: unknown): Details {
     features: listOf(value.features, line), about: words(value.about ?? null), specs: listOf(value.specs, row => { const pair = listOf(row, line); if (pair.length !== 2) throw unexpected(); return [pair[0], pair[1]]; }),
     stars, bought: number(value.bought), rank: rank && { place: amount(rank.place), name: line(rank.name) }, seller: words(value.seller), sellers: number(value.sellers),
     delivery: listOf(value.delivery, line), options: listOf(value.options, row => { if (!record(row) || !/^[A-Z0-9]{10}$/.test(line(row.asin))) throw unexpected(); return { asin: line(row.asin), name: line(row.name) }; }),
+    aspects: listOf(value.aspects ?? [], row => { if (!Array.isArray(row) || row.length !== 2) throw unexpected(); return [line(row[0]), amount(row[1])]; }),
     chosen: chosen(value.chosen), size_unknown: value.size_unknown === true, source: words(value.source ?? '') ?? '',
     more: more(value.more), good_price: { kind: oneOf(good.kind, ['early', 'lowest', 'low', 'usual', 'high', 'none']), days: amount(good.days), days_needed: amount(good.days_needed), usual: number(good.usual), lowest: number(good.lowest), highest: number(good.highest), list_price_seen: good.list_price_seen, target: number(good.target ?? null), target_days: number(good.target_days ?? null) },
   };

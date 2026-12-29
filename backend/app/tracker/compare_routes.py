@@ -3,7 +3,7 @@ from datetime import timedelta
 from decimal import Decimal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import select, text, update
 
@@ -14,8 +14,8 @@ from . import compare, limits, shops
 from .checker import Checker
 from .models import TrackerDetail, TrackerItem, TrackerShare, TrackerWatch
 from .routes import (
-    ADD_LOCK, Body, PricePoint, ProductView, Service, as_points, both, log, look, my_codes, named, new_item, owned, product_code, room_for,
-    saved_prices, service, views,
+    ADD_LOCK, Body, PricePoint, ProductView, Service, as_points, both, catch_up, log, look, my_codes, named, new_item, owned, product_code,
+    product_ids, room_for, saved_prices, service, views,
 )
 
 router = APIRouter(prefix='/api/tracker/products/{watch_id}/shops', tags=['two shops'])
@@ -110,8 +110,9 @@ def find(watch_id: UUID, data: Link, token: str = Depends(require_token), tracke
 
 
 @router.post('', response_model=ProductView)
-def join(watch_id: UUID, data: Same, token: str = Depends(require_token), tracker: Service = Depends(service)):
+def join(watch_id: UUID, data: Same, later: BackgroundTasks, token: str = Depends(require_token), tracker: Service = Depends(service)):
     """The person said that it is the same product."""
+    later.add_task(lambda: catch_up(tracker, *product_ids(tracker, token, watch_id)))  # Not done when this fails.
     with tracker.scope() as session:
         session.execute(text('SELECT pg_advisory_xact_lock(:key)'), {'key': ADD_LOCK})
         user_id = tracker.user(session, token, lock=True)

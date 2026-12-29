@@ -134,3 +134,35 @@ test('demo: details and updates', async ({ page }) => {
   await expect(page.locator('.news li').first()).toBeVisible();
   await fits(page, 320);
 });
+test('the buyers of a Flipkart product rate its parts, best first', async ({ page, baseURL }) => {
+  const flipkart = { ...product, asin: 'itmb05d65622b9dd-MOBHEXHRFEFHHU7Z' };
+  await member(page, baseURL!, { item: flipkart, details: { ...nothing, checked_at: recent, source: flipkart.asin, stars: [347, 143, 357, 1405, 3800], aspects: [['Camera', 4.1], ['Build Quality', 4.6], [long, 3]] } });
+  for (const [width, height] of [[1512, 777], [360, 780]]) {
+    await page.setViewportSize({ width, height });
+    await page.goto(`${secure}/#/products/${id}`);
+    await expect(page.getByRole('heading', { name: 'What buyers say' })).toBeVisible();
+    await expect(page.locator('.topics li').first()).toHaveText('Build Quality4.6 out of 5');
+    await expect(page.locator('.topics')).toContainText('From the ratings on Flipkart');
+    await expect(page.locator('.stars li').first()).toContainText('63%');
+    await fits(page, width);
+  }
+});
+test('comments that were not in the first answer appear by themselves', async ({ page, baseURL }) => {
+  const words = { at: recent, topics: [{ name: 'Battery life', liked: 243, disliked: 275, about: 'Mixed.' }], shops: [], versions: [], returned: false }, unread = { ...product, name: null, price: null, available: null, checked_at: null, lowest: null, highest: null, rating: null, ratings_count: null };
+  let item: object = unread, details: object = nothing;
+  await member(page, baseURL!);
+  await page.route(`${secure}/api/tracker/products`, route => route.fulfill({ json: { items: [item], capacity: 5, telegram_linked: true } }));
+  await page.route(`${secure}/api/tracker/products/${id}/details`, route => route.fulfill({ json: details }));
+  await page.route(`${secure}/api/tracker/products/${id}/check`, route => { item = product; details = { ...nothing, checked_at: recent }; return route.fulfill({ json: product }); });
+  await page.goto(`${secure}/#/products/${id}`);
+  await expect(page.getByText('It usually takes less than a minute.')).toBeVisible();
+  const later = new Date(Date.parse(recent) + 20_000).toISOString(), target = page.getByLabel('Buy at or below');
+  await target.click({ clickCount: 3 });
+  await page.keyboard.type('45');
+  item = { ...product, checked_at: later, cutout: '/api/tracker/cutouts/0123456789abcdef012345.webp' }; details = { ...nothing, checked_at: later, more: words };
+  await expect(page.locator('.topics')).toContainText('243 of 518 like it', { timeout: 9000 });
+  await expect(page.getByText('It usually takes less than a minute.')).toHaveCount(0);
+  // Somebody who types a target meanwhile can go on.
+  await page.keyboard.type('00');
+  await expect(target).toHaveValue('4500');
+});

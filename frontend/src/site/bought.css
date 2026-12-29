@@ -19,8 +19,8 @@
 .topics-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 44px clamp(30px, 5vw, 80px); margin-top: clamp(28px, 3.4vw, 50px); }
 .topics-sides h3 { font-size: clamp(1.333rem, 2.2vw, 1.778rem); font-weight: 800; letter-spacing: -.015em; line-height: 1.15; }
 .topics-sides ul { margin-top: 18px; } .topics-sides li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 20px; padding-block: 14px; border-top: 1px solid var(--line); }
-.topics-sides li span { color: var(--soft); font-variant-numeric: tabular-nums; } .topics-sides li p { flex-basis: 100%; }
-.topics > .small { margin-top: 26px; }
+.topics-sides li span { color: var(--soft); font-variant-numeric: tabular-nums; } .topics-sides li p { flex-basis: 100%; } .topics-parts { max-width: 645px; }
+.topics > .small { margin-top: 26px; } .topics > .full-wait { margin-top: 24px; }
 .shops { margin-top: 34px; } .shops ul { margin-top: 12px; } .shops .small { margin-top: 12px; }
 .shops li { display: flex; justify-content: space-between; align-items: baseline; gap: 20px; padding-block: 12px; border-top: 1px solid var(--line); overflow-wrap: anywhere; } .shops small { display: block; color: var(--soft); } .shops b { white-space: nowrap; }
 .option-price { font-weight: 700; font-variant-numeric: tabular-nums; } .versions > .small { margin-top: 16px; }

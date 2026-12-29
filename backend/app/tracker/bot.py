@@ -296,7 +296,7 @@ class Bot:
             both = compare_routes.history(id, self.chat, self.service) if p.shops else ()
             png = chart.draw(p, routes.history(id, self.chat, self.service), both)
             if png is None:
-                raise AuthFailure(409, 'The chart starts with the second price, 6 to 12 hours after the first.')
+                raise AuthFailure(409, 'The chart starts with the second price. Please try again in a few minutes.')
             self.say(cards.chart(p, png, self.details(id)), old)
         elif verb == 't' and value:
             p = self.change(id, target=None if value == '0' else value)
@@ -424,6 +424,8 @@ class Bot:
             return self.check(p.id, None)
         self.say(self.card(p.id, 'Added.'))
         routes.cut_out(self.service)
+        self.later(p.id)
+        return None
 
     def check(self, id, old):
         p = self.product(id)
@@ -488,12 +490,17 @@ def webhook(request: Request, update: dict = Body(), auth=Depends(get_runtime)):
     later = getattr(request.app.state, 'later', CHECKS.submit)
     with service.client() as client:
         # A check goes on after this request, so it opens its own connection to Telegram.
-        def after(id, shown):
+        def after(id, shown=None):
             def run():
-                with service.client() as own:
-                    bot = Bot(service, own, settings.origin, None)
-                    bot.chat = answering.chat
-                    bot.finish_check(id, shown)
+                if shown is not None:
+                    with service.client() as own:
+                        bot = Bot(service, own, settings.origin, None)
+                        bot.chat = answering.chat
+                        bot.finish_check(id, shown)
+                try:
+                    routes.catch_up(service, *routes.product_ids(service, answering.chat, id))
+                except Exception as error:  # Removed meanwhile, for example. The next run does it.
+                    print(f'What a check left out was not read ({type(error).__name__}).', flush=True)
             later(run)
         answering = Bot(service, client, settings.origin, after)
         try:

@@ -51,8 +51,8 @@ test('what buyers write, what each shop and version costs, and a target to wait 
   for (const width of [1440, 768, 390, 320]) { await page.setViewportSize({ width, height: 900 }); await fits(page); }
 });
 test('a product whose buyers wrote nothing has no empty part', async ({ page, baseURL }) => {
-  // An hour and a half after the details were read, the page no longer says that this may still come.
-  await member(page, baseURL!, { found: { ...details, checked_at: new Date(Date.now() - 2 * 3600_000).toISOString(), more: null } });
+  // Ten minutes after the details were read, the page no longer says that this may still come.
+  await member(page, baseURL!, { found: { ...details, checked_at: new Date(Date.now() - 11 * 60_000).toISOString(), more: null } });
   await page.goto(`${secure}/#/products/${id}`);
   await expect(page.getByRole('heading', { name: 'Other versions' })).toBeVisible();
   await expect(page.locator('.topics, .shops, .option-price')).toHaveCount(0);

@@ -30,6 +30,7 @@ KEEP_TRYING = timedelta(days=3)  # For a long outage. Each alert is looked at on
 ASK_BREVO = timedelta(minutes=5)  # A new alert is emailed at once. One this old may have been tried before.
 OLD_NEWS = timedelta(hours=24)  # An alert that waited longer goes out only while its product has a price from this long.
 LATE = timedelta(hours=1)
+CATCHING_UP = timedelta(minutes=15)  # Longer than the slowest answer.
 EARLY = timedelta(minutes=30)  # Scheduled runs never start at exactly the same minute.
 NEVER = datetime(9999, 1, 1, tzinfo=UTC)  # The next check of a product whose link does not work. "Check now" still tries.
 
@@ -197,14 +198,14 @@ class Checker:
         return seen if seen.available or specs else None
 
     def with_specs(self, item_id, asin, seen):
-        """Bright Data mixes up Flipkart's specifications, and SerpApi has them in order. They hardly change, so it is
-        asked only while a product has none: when its first look failed, or was before they were kept."""
+        """Bright Data mixes up Flipkart's specifications and leaves out what buyers think, and SerpApi has both. They hardly
+        change, so it is asked only while a product has none: when its first look failed, or was before they were kept."""
         with self._scope() as session:
             saved = session.get(TrackerDetail, item_id)
-            if saved is not None and saved.data.get('specs'):
+            if saved is not None and saved.data.get('specs') and 'aspects' in saved.data:
                 return seen
         more = self.quick(seen.code or asin, specs=True)
-        found = {name: more.details[name] for name in ('about', 'specs') if name in more.details} if more else {}
+        found = {name: more.details[name] for name in ('about', 'specs', 'stars', 'aspects') if name in more.details} if more else {}
         return replace(seen, details=found | seen.details)
 
     def read(self, asin, *, limit, fuller, waiting, first, last):
@@ -524,7 +525,7 @@ class Checker:
             now = utc_now()
             self._keep_before(session, item, now, main)
             item.name, item.available, item.checked_at = seen.name, seen.available, now
-            # A new product is checked again in the next run, for what only the fuller reply or Bright Data has.
+            # A new product is due again at once, for what only the fuller reply or Bright Data has. See catch_up().
             item.next_check_at, item.failures = now if first and (amazon or not main) else self._next(session, now), 0
             if seen.available:  # Keep the last known price while out of stock.
                 item.price, item.list_price = seen.price, seen.list_price
@@ -592,7 +593,8 @@ class Checker:
     def _fuller_due(session, item_id):
         saved = session.get(TrackerDetail, item_id)
         last = saved and saved.data.get('more')
-        return not last or datetime.fromisoformat(last['at']) < utc_now() - timedelta(days=limits.FULLER_EVERY_DAYS)
+        # The first look brings only the comments, and the shops and versions are still to come.
+        return not last or 'shops' not in last or datetime.fromisoformat(last['at']) < utc_now() - timedelta(days=limits.FULLER_EVERY_DAYS)
 
     @staticmethod
     def _keep_before(session, item, now, main):
@@ -898,6 +900,20 @@ class Checker:
         cutouts.start(self._scope, self.client, self.keys, self.out)
         return {'due': len(due), 'checked': checked, 'failed': len(due) - checked, 'stuck': self._stuck(),
                 'alerts_sent': sent, 'alerts_waiting': unsent, 'emails_sent': mailed, 'emails_waiting': unmailed}
+
+    def catch_up(self, *item_ids):
+        """Check those of these products that are due now, for somebody who has just seen the first price. The next run can be
+        hours away. Each is put off first, so that nobody else checks it at the same time. If this stops, that run does it."""
+        now = utc_now()
+        with self._scope() as session:
+            due = session.execute(select(TrackerItem.id, TrackerItem.asin).where(TrackerItem.id.in_(item_ids), TrackerItem.checked_at.is_not(None),
+                TrackerItem.next_check_at <= now, followed()).with_for_update(skip_locked=True, of=TrackerItem)).all()
+            session.execute(update(TrackerItem).where(TrackerItem.id.in_([row.id for row in due])).values(next_check_at=now + CATCHING_UP))
+        if due:
+            with ThreadPoolExecutor(len(due)) as pool:
+                list(pool.map(lambda row: self._try(*row), due))
+            self.deliver(again=False)
+            self.deliver_mail(again=False)
 
     def _stuck(self):
         """How many products had no price from Bright Data for a day, whichever run checked them. A backup price does not

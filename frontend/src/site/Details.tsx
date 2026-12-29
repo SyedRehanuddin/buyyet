@@ -65,6 +65,13 @@ function Topics({ more: { topics, returned, at } }: { more: More }) {
       <p className="small">Amazon’s own summary of its reviews, read {ago(at)}.</p></>}
   </section>;
 }
+/** Flipkart has no summary in words. Its buyers rate each part instead. */
+function Aspects({ aspects, at }: { aspects: Found['aspects']; at: string }) {
+  return <section className="topics wrap"><h2>What buyers say</h2>
+    <div className="topics-sides topics-parts"><div><h3>They rate each part</h3><ul>{[...aspects].sort((a, b) => b[1] - a[1]).map(([name, score]) => <li key={name}><strong>{name}</strong><span>{score} out of 5</span></li>)}</ul></div></div>
+    <p className="small">From the ratings on Flipkart, read {ago(at)}.</p>
+  </section>;
+}
 function Shops({ more: { shops, at } }: { more: More }) {
   return <div className="shops"><h3>Price at each seller</h3><ul>{shops.map(({ name, price, rating, ratings }) => <li key={name}><span>{name}{rating !== null && ratings !== null && <small>{rating} out of 5 from {plain(ratings)} people</small>}</span><b>{inr(price)}</b></li>)}</ul><p className="small">Read {ago(at)}. Delivery can cost extra.</p></div>;
 }
@@ -115,8 +122,9 @@ export function FullDetails({ product, found }: { product: Product; found: Found
     {(photos.length > 0 || text) && <section className={alone ? 'full full-alone wrap' : 'full wrap'}><Gallery photos={photos} name={shortName(product)} />{alone && <div className="full-words">{!buyers && !shop && <div><h2>Photos</h2><p className="full-name">{product.name ? tidy(product.name) : shortName(product)}</p></div>}{buyers && <Buyers product={product} found={found} />}{shop && <Shop product={product} found={found} />}</div>}{(text || beside) && <div className="full-words">{text && <><h2>About this product</h2><Whole product={product} />{about && <p className="full-about">{about}</p>}{features.length > 0 && <ul>{features.map(text => <li key={text}>{text}</li>)}</ul>}</>}{beside && <Specs specs={specs} />}</div>}</section>}
     {!alone && (buyers || shop) && <section className="pair wrap">{buyers && <Buyers product={product} found={found} />}{shop && <Shop product={product} found={found} />}</section>}
     {more && (more.topics.length > 0 || more.returned) && <Topics more={more} />}
-    {/* The first quick answer has no comments. The next check brings them, within about an hour. */}
-    {!more && !source.startsWith('itm') && Date.now() - Date.parse(found.checked_at) < 5_400_000 && <section className="topics wrap"><h2>What buyers say</h2><p className="full-wait">Amazon’s summary of the comments comes with the next check, usually within an hour.</p></section>}
+    {found.aspects.length > 0 && <Aspects aspects={found.aspects} at={found.checked_at} />}
+    {/* The first answer nearly always has the comments. When it doesn't, the one right after it does. */}
+    {!more && !source.startsWith('itm') && Date.now() - Date.parse(found.checked_at) < 600_000 && <section className="topics wrap"><h2>What buyers say</h2><p className="full-wait">Amazon’s summary of the comments is on its way. It usually takes less than a minute.</p></section>}
     {specs.length > 0 && !beside && <section className="wrap specs-wide"><Specs specs={specs} /></section>}
     {options.length > 1 && <Options product={product} source={found.source || product.asin} options={options} more={more} />}
   </>;

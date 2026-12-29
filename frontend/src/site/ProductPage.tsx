@@ -55,8 +55,8 @@ function Remove({ product }: { product: Product }) {
   async function go() { try { await remove(product.id); window.location.hash = base; } catch (failure) { setError(message(failure)); } }
   return <div className="remove">{sure ? <><p>Stop watching the {shortName(product)}?</p><div className="actions"><button className="button" onClick={() => void go()}>Yes, stop</button><button className="button button-line" autoFocus onClick={() => setSure(false)}>Keep it</button></div></> : <button className="text-button" onClick={() => setSure(true)}>Stop watching this product</button>}{error && <Notice tone="error">{error}</Notice>}</div>;
 }
-/** Products whose first check was started from this page, so that coming back does not start another. */
-const started = new Set<string>();
+/** Products whose first check was started from this page, so that coming back does not start another, and when that one was done. */
+const started = new Map<string, string | null>();
 function Open({ product: saved }: { product: Product }) {
   const { demo, sample, base, change, check, history, lines: read, reload } = useStore();
   const [draft, setDraft] = useState<number | null>(null), [undo, setUndo] = useState<{ value: number | null } | null>(null), [points, setPoints] = useState<Point[] | null>(null), [lines, setLines] = useState<Line[]>([]);
@@ -93,7 +93,7 @@ function Open({ product: saved }: { product: Product }) {
     setChecking(true); setError(''); setStatus(unread ? 'Getting its photo, name and price. This usually takes a few seconds.' : `Checking the price on ${places}. This can take a minute.`);
     const longer = window.setTimeout(() => { if (unread) setStatus(`${places} needs longer than usual. This can take a minute.`); }, 12_000);
     const slow = window.setTimeout(() => setStatus('The shop is slow to answer. This can take a few more minutes. You can leave this page, and the price is saved when it comes.'), 60_000);
-    try { const next = await check(saved.id); setStatus(next.price !== null && next.available ? `Checked. It is ${inr(next.price)}${atShop(next)}.` : `Checked. It is sold out${paired ? ' at both shops' : ''}.`); }
+    try { const next = await check(saved.id); if (unread) started.set(saved.id, next.checked_at); setStatus(next.price !== null && next.available ? `Checked. It is ${inr(next.price)}${atShop(next)}.` : `Checked. It is sold out${paired ? ' at both shops' : ''}.`); }
     catch (failure) { setStatus(''); setError(message(failure)); }
     finally { window.clearTimeout(longer); window.clearTimeout(slow); setChecking(false); }
   }
@@ -101,18 +101,19 @@ function Open({ product: saved }: { product: Product }) {
   const unread = !demo && saved.checked_at === null && saved.failed_checks === 0;
   useEffect(() => {
     if (!unread || started.has(saved.id)) return;
-    started.add(saved.id);
+    started.set(saved.id, null);
     void look();
     // Only the arrival on an unread product matters here.
   }, [unread, saved.id]);
-  // Its photo without the background is ready a few minutes after that first check. The page asks for it, and stops when it does not come.
-  const cutting = started.has(saved.id) && saved.image_url !== null && saved.cutout === null;
+  // The prices of other versions and sellers come up to a minute after that first check, and its photo without the background after a few.
+  // The page asks for them, and stops when they do not come.
+  const coming = started.has(saved.id) && (saved.checked_at !== null && saved.checked_at === started.get(saved.id) || saved.image_url !== null && saved.cutout === null);
   useEffect(() => {
-    if (!cutting) return;
+    if (!coming) return;
     let left = 100;
     const timer = window.setInterval(() => { if (left-- > 0) { if (document.visibilityState === 'visible') reload(); } else window.clearInterval(timer); }, 6_000);
     return () => window.clearInterval(timer);
-  }, [cutting, reload]);
+  }, [coming, reload]);
   const bare = product.price === null, traced = bare && points?.some(point => point.price !== null), dear = more?.found ? usuallyLess(product, more.found.good_price) : '';
   return <><Field tone={now.tone} as="div" className={'one' + (bare && !traced ? ' one-bare' : '') + (moved ? ' moved' : '') + (checking ? ' one-checking' : '')}>
       <Header demo={demo} current="products" />

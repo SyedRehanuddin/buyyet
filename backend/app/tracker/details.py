@@ -146,9 +146,32 @@ def named(value):
     return lines([entry.get('name') for entry in value if type(entry) is dict], 8, 120) if type(value) is list else []
 
 
+def said(value):
+    """Amazon's summary of the comments, in the words that topics() reads."""
+    rows = value.get('insights') if type(value) is dict else None
+    return [{'topic': row['title'][:1].upper() + row['title'][1:], 'positive_mentions_count': row['mentions'].get('positive'),
+             'negative_mentions_count': row['mentions'].get('negative'), 'topic_description': row.get('summary')}
+            for row in (rows if type(rows) is list else []) if type(row) is dict and isinstance(row.get('title'), str) and type(row.get('mentions')) is dict]
+
+
+def parted(value, count):
+    """How many people gave 1 to 5 stars, from the parts in percent that Amazon shows."""
+    parts = [number(value.get(f'{star} star')) for star in range(1, 6)] if type(value) is dict else [None]
+    count = number(count, 1)
+    return [round(count * part / 100) for part in parts] if count and None not in parts and 95 <= sum(parts) <= 105 else None
+
+
+def sales(value):
+    """From words such as "7K+ bought in past month"."""
+    found = re.match(r'(\d+)(K?)\+? bought in past month', value) if isinstance(value, str) else None
+    return int(found[1]) * (1000 if found[2] else 1) if found else None
+
+
 def read_scrapedo(item):
-    """For the first look at a product. The everyday reply brings the rest within an hour."""
-    photos, table = item.get('images'), item.get('technical_details')
+    """For the first look at a product. Bright Data's reply brings the rest a moment later."""
+    photos, table, ranks = item.get('images'), item.get('technical_details'), item.get('best_seller_rankings')
+    narrowest = ranks[-1] if type(ranks) is list and ranks and type(ranks[-1]) is dict else {}
+    comments = topics(said(item.get('reviews_summary')))
     found = {
         'photos': [link for link in lines([entry.get('url') for entry in photos if type(entry) is dict], 12, 500) if photo(link)] if type(photos) is list else [],
         'features': lines(item.get('about_item'), 12, 600),
@@ -156,6 +179,10 @@ def read_scrapedo(item):
         'seller': words(item.get('sold_by'), 200),
         'brand': words(item.get('brand'), 120),
         'path': named(item.get('category_path')),
+        'stars': parted(item.get('customer_reviews'), item.get('total_ratings')),
+        'bought': sales(item.get('sales_volume')),
+        'rank': rank(narrowest, 'rank', 'category'),
+        'more': {'topics': comments} if comments else None,
     }
     return {name: value for name, value in found.items() if value}
 
@@ -165,6 +192,23 @@ def picked(value):
     found = [(words(kind.get('title'), 40), words(entry.get('name'), 120)) for kind in value if type(kind) is dict and type(kind.get('items')) is list
              for entry in kind['items'] if type(entry) is dict and entry.get('selected') is True] if type(value) is list else []
     return [['Colour' if name == 'Color' else name, text] for name, text in found if name and text][:4]
+
+
+def counted(value):
+    """How many people gave 1 to 5 stars on Flipkart."""
+    counts = {row.get('stars'): number(row.get('count')) for row in value if type(row) is dict and type(row.get('stars')) is int} if type(value) is list else {}
+    found = [counts.get(star) for star in range(1, 6)]
+    return found if None not in found and sum(found) else None
+
+
+def aspects(value):
+    """What Flipkart's buyers think of its parts, such as ['Camera', 4.1]."""
+    found = {}
+    for row in value if type(value) is list else []:
+        name, score = (words(row.get('name'), 60), row.get('rating')) if type(row) is dict else (None, None)
+        if name and type(score) in (int, float) and 0 < score <= 5:
+            found.setdefault(name, round(score, 1))
+    return [[name, score] for name, score in found.items()][:10]
 
 
 def read_serpapi(item):
@@ -181,8 +225,10 @@ def read_serpapi(item):
         'brand': words(item.get('brand'), 120),
         'path': named(item.get('categories')),
         'chosen': picked(item.get('variants')),
+        'stars': counted(item.get('ratings')),
     }
-    return {name: value for name, value in found.items() if value}
+    # Also when there are none, so that nobody asks for them again. See Checker.with_specs().
+    return {name: value for name, value in found.items() if value} | {'aspects': aspects(item.get('feature_ratings'))}
 
 
 def rupees(value):
@@ -239,7 +285,7 @@ def read_fuller(item):
 
 def merge(old, new):
     """Things that stay true are kept when a reply leaves them out; things that change are not."""
-    kept = {name: old[name] for name in ('photos', 'features', 'about', 'specs', 'stars', 'options', 'brand', 'path', 'more', 'chosen') if name in old}
+    kept = {name: old[name] for name in ('photos', 'features', 'about', 'specs', 'stars', 'options', 'brand', 'path', 'more', 'chosen', 'aspects') if name in old}
     result = kept | new
     if len(old.get('specs', ())) > len(new.get('specs', ())):
         result['specs'] = old['specs']  # Some replies hold only the first few rows.

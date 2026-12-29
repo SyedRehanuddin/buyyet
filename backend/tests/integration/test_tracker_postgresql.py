@@ -1,5 +1,6 @@
 """The tracker for several users, on the separate test database with made-up services."""
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 import json
 import re
@@ -21,8 +22,8 @@ from backend.app.database import migrations as m
 from backend.app.database.base import utc_now
 from backend.app.database.models import AccountStatus, User
 from backend.app.main import create_app
-from backend.app.tracker import limits, providers, showcase
-from backend.app.tracker.checker import NEVER, Checker
+from backend.app.tracker import compare_routes, limits, providers, routes, showcase
+from backend.app.tracker.checker import CATCHING_UP, NEVER, Checker
 from backend.app.tracker.models import (
     TrackerAlert, TrackerChoices, TrackerDetail, TrackerEmail, TrackerFact, TrackerItem, TrackerPrice, TrackerPurchase, TrackerTelegram, TrackerUsage, TrackerWatch,
 )
@@ -31,6 +32,9 @@ pytestmark = pytest.mark.db_integration
 ASIN, OTHER, PIN = 'B0TESTAAA1', 'B0TESTAAA2', '700001'
 FLIPKART, PHOTO = 'itmfb2d6b6ac46c9-ACCHH98VEHBAHRYH', 'https://m.media-amazon.com/images/I/51LRQwB1VhL._SL1500_.jpg'
 KEYS = {'BRIGHTDATA_API_KEY': 'b', 'CLAIR_API_KEY': 'c', 'ASA_API_KEY': 'a', 'SERPAPI_API_KEY': 'f', 'TELEGRAM_BOT_TOKEN': 't'}
+
+
+CATCH_UP = routes.catch_up
 
 
 class Internet:
@@ -161,6 +165,8 @@ def wipe(databases, users):
 @pytest.fixture
 def world(databases, monkeypatch):
     monkeypatch.setattr(limits, 'SPECS_ASKS_PER_MONTH', 0)  # It has a test of its own.
+    for part in (routes, compare_routes):
+        monkeypatch.setattr(part, 'catch_up', lambda tracker, *ids: None)  # The same. See the ones that use `prompt`.
     monkeypatch.setattr(showcase, 'PRODUCTS', ())  # Otherwise every run here would check the demo too.
     users, tokens = [uuid4() for _ in range(3)], [secrets.token_urlsafe(32) for _ in range(3)]
     now = datetime.now(UTC)
@@ -764,6 +770,73 @@ def test_the_first_look_comes_from_the_quick_service_and_bright_data_follows(qui
     assert asked(quick) == (1, 1, 3)
 
 
+@pytest.fixture
+def prompt(quick, monkeypatch):
+    for part in (routes, compare_routes):
+        monkeypatch.setattr(part, 'catch_up', CATCH_UP)
+    return quick
+
+
+COMMENTS = {'customers_say_topics': [{'topic': 'Sound', 'positive_mentions_count': 30, 'negative_mentions_count': 9}],
+            'other_sellers_prices': [{'seller_name': 'A', 'price': 990, 'condition': 'New'}]}
+
+
+def test_the_rest_of_a_new_product_comes_right_after_its_first_look(prompt):
+    prompt.internet.fuller = COMMENTS
+    mine, theirs = prompt.add(target='1000').json(), prompt.add(product=FLIPKART).json(); prompt.link()
+    assert asked(prompt) == (0, 0, 0)
+    seen = look(prompt, mine).json()
+    assert seen['price'] == '1000.00' and asked(prompt) == (1, 0, 1) and prompt.internet.fuller_asked == 1
+    more = prompt.call('GET', f"/products/{mine['id']}/details").json()['more']
+    assert [topic['name'] for topic in more['topics']] == ['Sound'] and more['shops'][0]['name'] == 'A'
+    assert ['At or below your target price' in text for _, text in prompt.internet.messages] == [True]
+    look(prompt, theirs)
+    assert asked(prompt) == (1, 1, 2) and prompt.checker().run()['due'] == 0  # Nothing is left for the next run.
+    look(prompt, mine)
+    assert asked(prompt) == (1, 1, 3)  # Later checks are one request, as always.
+
+
+def test_comments_of_the_first_look_do_not_stop_the_fuller_reply(prompt, monkeypatch):
+    first = providers.scrapedo
+    monkeypatch.setattr(providers, 'scrapedo', lambda *args, **more: replace(first(*args, **more), details={'more': {'topics': [
+        {'name': 'Bass', 'liked': 9, 'disliked': 1, 'about': None}]}}))
+    prompt.internet.bright_works = False
+    mine = prompt.add().json(); look(prompt, mine)
+    more = prompt.call('GET', f"/products/{mine['id']}/details").json()['more']
+    assert [topic['name'] for topic in more['topics']] == ['Bass'] and more['shops'] == [] and more['at']
+    prompt.internet.bright_works, prompt.internet.fuller = True, COMMENTS
+    prompt.run()
+    more = prompt.call('GET', f"/products/{mine['id']}/details").json()['more']
+    assert [topic['name'] for topic in more['topics']] == ['Sound'] and len(more['shops']) == 1 and prompt.internet.fuller_asked == 1
+
+
+def test_a_known_product_with_an_old_price_is_read_when_somebody_adds_it(prompt):
+    mine = prompt.add().json(); look(prompt, mine)
+    before = asked(prompt)
+    assert prompt.add(1).json()['price'] == '1000.00' and asked(prompt) == before  # Its price is new enough.
+    for who in (0, 1):
+        for item in prompt.call('GET', '/products', who).json()['items']:
+            prompt.call('DELETE', f"/products/{item['id']}", who)
+    with prompt.databases.application.begin() as c:
+        c.execute(update(TrackerItem).values(next_check_at=datetime.now(UTC) - timedelta(days=3)))
+    prompt.checker().catch_up(prompt.scalar(select(TrackerItem.id)))
+    assert asked(prompt) == before  # Nobody follows it.
+    prompt.internet.price = 950
+    prompt.add(2)
+    assert prompt.call('GET', '/products', 2).json()['items'][0]['price'] == '950.00' and asked(prompt)[2] == before[2] + 1
+
+
+def test_two_at_once_catch_up_only_once(prompt, monkeypatch):
+    prompt.add(); prompt.run()
+    with prompt.databases.application.begin() as c:
+        c.execute(update(TrackerItem).values(next_check_at=datetime.now(UTC)))
+    tried, item = [], prompt.scalar(select(TrackerItem.id))
+    monkeypatch.setattr(Checker, '_try', lambda self, *row: tried.append(row) or prompt.checker().catch_up(item))
+    prompt.checker().catch_up(item)
+    left = prompt.scalar(select(TrackerItem.next_check_at)) - datetime.now(UTC)
+    assert len(tried) == 1 and timedelta(0) < left <= CATCHING_UP  # If it had stopped here, a run would do it.
+
+
 @pytest.mark.parametrize('trouble', [{'scrapedo_works': False}, {'shown': OTHER}, {'stock': 'Currently unavailable'}])
 def test_a_first_look_without_a_sure_price_asks_bright_data(quick, trouble):
     mine = quick.add().json()
@@ -806,9 +879,11 @@ def test_flipkart_specifications_are_asked_for_until_they_are_known(quick, monke
     quick.internet.flipkart_more = {'attributes': [{'key': text, 'value': 'Brand'}]}
     assert quick.run()['checked'] == 1 and asked(quick) == (0, 1, 1)
     assert (details()['about'], details()['specs']) == (text, [])
-    quick.internet.flipkart_page = {'specifications': [{'title': 'General', 'items': [{'name': 'Color', 'value': 'Black'}]}]}
+    quick.internet.flipkart_page = {'specifications': [{'title': 'General', 'items': [{'name': 'Color', 'value': 'Black'}]}],
+        'feature_ratings': [{'name': 'Clicks', 'rating': 4.5}], 'ratings': [{'stars': star, 'count': star} for star in range(1, 6)]}
     quick.run(); quick.run()
     assert asked(quick) == (0, 2, 3) and (details()['about'], details()['specs']) == (text, [['Color', 'Black']])
+    assert (details()['aspects'], details()['stars']) == ([['Clicks', 4.5]], [1, 2, 3, 4, 5])
     assert quick.scalar(select(func.count(TrackerPrice.id))) == 3  # Only Bright Data's prices are saved.
 
 

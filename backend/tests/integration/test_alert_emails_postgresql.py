@@ -1,7 +1,10 @@
 """Price alerts by email on the separate test database, with a made-up Brevo."""
 from datetime import timedelta
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import re
+from socket import SHUT_RDWR
+from threading import Thread
 from uuid import uuid4
 
 import httpx2
@@ -236,3 +239,54 @@ def test_words_from_amazon_cannot_become_part_of_the_page(box):
     subject, content = emails.alert(f'Back in stock\nx\nPrice: ₹150,000.00\nhttps://www.amazon.in/dp/{ASIN}', None, item, None, '<b>Shop</b>', SITE, 'code')
     assert '\n' not in subject and '\r' not in subject and '₹1,50,000' in subject
     assert '<img' not in content and '<b>Shop' not in content and 'evil.example' not in content
+
+
+class OwnBrevo(BaseHTTPRequestHandler):
+    """Brevo on this computer, reached through a real connection that can really break."""
+    def log_message(self, *_):
+        pass
+
+    def answer(self, status, body):
+        body = json.dumps(body).encode()
+        self.send_response(status); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
+
+    def do_GET(self):
+        self.answer(200, {'events': [{'event': 'requests', 'tag': tag} for sent in self.server.mails for tag in sent['tags']]})
+
+    def do_POST(self):
+        self.server.mails.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
+        if self.server.hang_up:  # It has the email, and nobody hears about it.
+            self.connection.shutdown(SHUT_RDWR)
+        else:
+            self.answer(201, {'messageId': '<1>'})
+
+
+@pytest.mark.parametrize('hang_up', [False, True])
+def test_an_email_arrives_once_after_a_real_outage(box, monkeypatch, hang_up):
+    box.world.add(target='1000'); box.turn_on()
+    made_up, own = box.world.internet, HTTPServer(('127.0.0.1', 0), OwnBrevo)
+    own.mails, own.hang_up, here = [], hang_up, f'http://127.0.0.1:{own.server_port}'
+    own.server_close()  # Nobody listens there now.
+    monkeypatch.setattr(mail, 'BREVO', here + '/v3/smtp/email'); monkeypatch.setattr(mail, 'ARRIVED', here + '/v3/smtp/statistics/events')
+    with httpx2.Client() as real:
+        def split(request):
+            return real.request(request.method, request.url, headers=request.headers, content=request.content) if request.url.host == '127.0.0.1' else made_up(request)
+        box.world.http = httpx2.Client(transport=httpx2.MockTransport(split))
+        for _ in range(4):
+            result = box.run()
+            assert (result['emails_sent'], result['emails_waiting']) == (0, 1)
+        assert any('Brevo could not be reached' in line for line in box.world.lines)
+        back = HTTPServer(('127.0.0.1', own.server_port), OwnBrevo)
+        back.mails, back.hang_up = own.mails, hang_up
+        thread = Thread(target=back.serve_forever); thread.start()
+        try:
+            result = box.run()
+            assert result['emails_sent'] == (0 if hang_up else 1) and len(back.mails) == 1
+            back.hang_up = False
+            box.change(update(TrackerAlert).values(created_at=utc_now() - timedelta(minutes=10)))
+            for _ in range(3):
+                assert box.run()['emails_waiting'] == 0
+            assert [sent['subject'] for sent in back.mails] == ['Buy it: Test product, ₹1,000']
+        finally:
+            back.shutdown(); back.server_close(); thread.join()
+    box.world.http.close()

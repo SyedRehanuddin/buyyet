@@ -83,7 +83,13 @@ export function AccountStore({ children }: { children: ReactNode }) {
   const store = useMemo<Store>(() => ({
     demo: false, sample: false, base: '#/products', list, error, reload,
     history, details, lines, updates,
-    add: async (link, settings) => { const next = await guard(tracker.add(link, settings)); setList(old => old && { ...old, items: [...old.items, next] }); return next; },
+    add: async (link, settings) => {
+      const next = await guard(tracker.add(link, settings));
+      setList(old => old && { ...old, items: [...old.items, next] });
+      // Nobody followed it for a while, so its price is old, and the server reads a new one now.
+      if (next.checked_at !== null && Date.now() - Date.parse(next.checked_at) > 5 * 3_600_000) for (const seconds of [10, 25, 50, 100, 200]) window.setTimeout(reload, seconds * 1000);
+      return next;
+    },
     change: async (id, settings) => { const next = await guard(tracker.change(id, settings)); setList(old => swap(old, next)); return next; },
     remove: async id => { await guard(tracker.remove(id)); setList(old => old && { ...old, items: old.items.filter(item => item.id !== id) }); },
     check: async id => {

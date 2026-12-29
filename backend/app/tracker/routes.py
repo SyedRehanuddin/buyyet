@@ -176,6 +176,7 @@ class Details(BaseModel):
     brand: str | None = None
     path: list[str] = []
     chosen: list[tuple[str, str]] = []  # The colour or size of a Flipkart product, when it names it
+    aspects: list[tuple[str, float]] = []  # What Flipkart's buyers think of its parts, out of 5
     size_unknown: bool = False  # Clothes and shoes: Flipkart does not tell which size this is.
     source: str = ''  # The product code all of this is from. Only the good price is about both shops.
     more: More | None = None
@@ -408,12 +409,24 @@ def cut_out(tracker):
         cutouts.start(tracker.scope, client, tracker.keys())
 
 
+def catch_up(tracker, *item_ids):
+    """What the first look left out, and a price that is old because nobody followed the product for a while."""
+    with tracker.client() as client:
+        Checker(tracker.auth.engine, client, tracker.keys(), site=tracker.site(), out=log).catch_up(*item_ids)
+
+
 @router.post('/products', response_model=ProductView, status_code=201)
 def add_one(data: NewProduct, later: BackgroundTasks, token: str = Depends(require_token), tracker: Service = Depends(service)):
     added = add(data, token, tracker)
-    if added.checked_at is not None:
+    if added.checked_at is not None:  # A new one gets its first look from the page.
         later.add_task(cut_out, tracker)
+        later.add_task(catch_up, tracker, *product_ids(tracker, token, added.id))
     return added
+
+
+def product_ids(tracker, token, watch_id):
+    with tracker.scope() as session:
+        return [item.id for item in both(session, *owned(session, tracker.user(session, token), watch_id))]
 
 
 def add(data, token, tracker):
@@ -530,7 +543,13 @@ def look(checker, item_id):
 
 
 @router.post('/products/{watch_id}/check', response_model=ProductView)
-def check_now(watch_id: UUID, token: str = Depends(require_token), tracker: Service = Depends(service)):
+def check_one(watch_id: UUID, later: BackgroundTasks, token: str = Depends(require_token), tracker: Service = Depends(service)):
+    checked = check_now(watch_id, token, tracker)
+    later.add_task(catch_up, tracker, *product_ids(tracker, token, watch_id))
+    return checked
+
+
+def check_now(watch_id, token, tracker):
     with tracker.scope() as session:
         user_id = tracker.user(session, token)
         items = both(session, *owned(session, user_id, watch_id))
