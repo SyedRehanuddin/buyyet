@@ -101,7 +101,7 @@ function Options({ product, source, options, more }: { product: Product; /** The
 }
 /** Everything the shop's own page says about the product. Parts without an answer are left out. */
 export function FullDetails({ product, found, whole = true }: { product: Product; found: Found; whole?: boolean }) {
-  const { photos, features, about, stars, bought, rank, seller, sellers, delivery, options, more } = found;
+  const { photos, features, about, stars, bought, rank, seller, sellers, delivery, options, more } = found, source = found.source || product.asin;
   // Some sellers fill in the shop's own product number as a model name.
   const specs = found.specs.filter(([, value]) => !/^b0[a-z0-9]{8}$/i.test(value));
   if (!found.checked_at) return <section className="full wrap"><h2>Photos and details</h2><p className="full-wait">They will be here after the next check.</p>{extras(product, found).length > 0 && <dl className="facts"><Rows rows={extras(product, found)} /></dl>}</section>;
@@ -114,6 +114,8 @@ export function FullDetails({ product, found, whole = true }: { product: Product
     {(photos.length > 0 || text) && <section className={alone ? 'full full-alone wrap' : 'full wrap'}><Gallery whole={whole} photos={photos} name={shortName(product)} />{alone && <div className="full-words">{!buyers && !shop && <div><h2>Photos</h2><p className="full-name">{product.name ? tidy(product.name) : shortName(product)}</p></div>}{buyers && <Buyers product={product} found={found} />}{shop && <Shop product={product} found={found} />}</div>}{(text || beside) && <div className="full-words">{text && <><h2>About this product</h2><Whole product={product} />{about && <p className="full-about">{about}</p>}{features.length > 0 && <ul>{features.map(text => <li key={text}>{text}</li>)}</ul>}</>}{beside && <Specs specs={specs} />}</div>}</section>}
     {!alone && (buyers || shop) && <section className="pair wrap">{buyers && <Buyers product={product} found={found} />}{shop && <Shop product={product} found={found} />}</section>}
     {more && (more.topics.length > 0 || more.returned) && <Topics more={more} />}
+    {/* The first quick answer has no comments. The next check brings them, within about an hour. */}
+    {!more && !source.startsWith('itm') && Date.now() - Date.parse(found.checked_at) < 5_400_000 && <section className="topics wrap"><h2>What buyers say</h2><p className="full-wait">Amazon’s summary of the comments comes with the next check, usually within an hour.</p></section>}
     {specs.length > 0 && !beside && <section className="wrap specs-wide"><Specs specs={specs} /></section>}
     {options.length > 1 && <Options product={product} source={found.source || product.asin} options={options} more={more} />}
   </>;

@@ -208,22 +208,26 @@ class Checker:
             raise LimitReached('The free price checks for this month are used up. They start again next month')
         today = f'{utc_now():%Y-%m-%d}'
         uses = (f'brightdata:{providers.month()}', limit), (f'brightdata:{today}', limits.BRIGHTDATA_PER_DAY)
-        if fuller and self._take(*uses, (f'fuller:{today}', limits.FULLER_PER_DAY)):
+        more = *uses, (f'fuller:{today}', limits.FULLER_PER_DAY)
+        if fuller and self._take(*more):
             try:
                 return providers.brightdata(self.client, key, asin, fuller=True)
             except CheckFailed as error:
                 self.out(f'{asin}: fuller reply failed, {error}. Asking for the everyday one.')
         if not self._take(*uses):
             raise LimitReached('The free price checks for now are used up. The next automatic check tries again')
-        if not waiting:
-            return providers.brightdata(self.client, key, asin)
 
         def again():
             """Somebody waits, and this one is slow. The backup is quicker than a second request."""
             if seen := self.quick(asin):
                 raise Answered(seen)
             return self._take(*uses, (f'second:{today}', limits.SECOND_ASKS_PER_DAY))
-        return providers.brightdata(self.client, key, asin, again=again)
+        try:
+            return providers.brightdata(self.client, key, asin, again=again if waiting else None)
+        except providers.NoPrice:  # Some phones, at every check. The fuller reply does have their price.
+            if fuller or shops.is_flipkart(asin) or not self._take(*more):
+                raise
+            return providers.brightdata(self.client, key, asin, fuller=True)
 
     def confirm(self, asin, pin, user_id, *, other=False):
         """Look again at one PIN code. The service whose free checks come back every month is first, then the two with

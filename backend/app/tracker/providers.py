@@ -2,7 +2,7 @@
 
 Which one is asked, in this order (see Checker.read and Checker.confirm):
   The first look at a new product, while somebody waits: Scrape.do (Amazon) or SerpApi (Flipkart), then Bright Data.
-  Every other check: Bright Data. When it has no answer: Scrape.do or SerpApi, and their price alone never starts an alert.
+  Every other check: Bright Data. For some products its everyday reply has no price, so the fuller one is asked. When it has no answer: Scrape.do or SerpApi, and their price alone never starts an alert.
   A PIN code before an alert: Scrape.do, then Clair, then Amazon Scraper API (ASA) for Amazon, SerpApi for Flipkart.
 Clair and ASA have credit that never comes back, so they are only used for alerts. Error messages never hold a key.
 """
@@ -34,6 +34,10 @@ SNAPSHOT_TRIES, SNAPSHOT_WAIT_SECONDS = 30, 10  # Most answers take 15 seconds, 
 
 class CheckFailed(Exception):
     """A message that is safe to log and show."""
+
+
+class NoPrice(CheckFailed):
+    """The product page was read, but the answer leaves the price or the stock out."""
 
 
 class WrongLink(CheckFailed):
@@ -122,7 +126,7 @@ def reading(service, asin, item, *, price, list_price, available, image, count):
     if not name or (price is not None and item.get('currency') not in ('INR', '₹')):
         raise CheckFailed(f'{service} did not send a name and a price in rupees')
     if available is None or (available and price is None):
-        raise CheckFailed(f'{service} did not clearly show price and stock')
+        raise NoPrice(f'{service} did not clearly show price and stock')
     try:
         rating = Decimal(str(item['rating'])).quantize(Decimal('.1'))
         rating = rating if 0 < rating <= 5 else None

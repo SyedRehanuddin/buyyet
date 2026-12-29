@@ -334,7 +334,7 @@ def test_products_are_checked_together_and_one_bad_answer_stops_nothing(world, m
         world.add(product=code)
     meeting, normal = Barrier(5), providers.brightdata
 
-    def together(client, key, asin):
+    def together(client, key, asin, **_):
         meeting.wait(timeout=20)  # Passes only when all five are being checked at the same time.
         if asin == codes[0]:
             raise providers.CheckFailed('Bright Data took too long')
@@ -582,6 +582,22 @@ def test_buyer_topics_come_from_one_check_in_three_days(world, monkeypatch):
     monkeypatch.setattr(limits, 'FULLER_PER_DAY', 2)
     before = world.internet.count('api.brightdata.com')
     assert world.run()['checked'] == 1 and world.internet.count('api.brightdata.com') == before + 1
+
+
+def test_the_fuller_reply_helps_when_the_everyday_one_has_no_price(world, monkeypatch):
+    assert world.add(target='900').status_code == 201
+    world.link(0)
+    world.run(); world.run()  # The second one is the fuller reply of these three days.
+    world.internet.more, world.internet.fuller = {'final_price': None}, {'final_price': 890}
+    asked = world.internet.fuller_asked
+    assert world.run()['checked'] == 1 and world.internet.fuller_asked == asked + 1
+    assert world.call('GET', '/products').json()['items'][0]['price'] == '890.00' and world.internet.count('api.scrape.do') == 0
+    assert any('890' in message for message in map(str, world.internet.messages))  # A real reading, so it may tell people.
+    world.internet.fuller = {'final_price': None}
+    assert world.run()['failed'] == 1  # Neither has one.
+    monkeypatch.setattr(limits, 'FULLER_PER_DAY', 0)
+    asked = world.internet.fuller_asked
+    assert world.run()['failed'] == 1 and world.internet.fuller_asked == asked
 
 
 def test_a_bought_product_frees_its_place_and_tells_when_it_gets_cheaper(world):
@@ -866,7 +882,7 @@ def test_two_servers_starting_together_check_once_and_alert_once(world, monkeypa
     servers = [hosted.Runs(lambda: world.databases.application, True) for _ in range(2)]
     normal = providers.brightdata
 
-    def slow(client, key, asin):  # The first server is still waiting for the price when the second one tries.
+    def slow(client, key, asin, **_):  # The first server is still waiting for the price when the second one tries.
         for _ in range(500):
             if any(s.last['status'] == 'busy' for s in servers):
                 return normal(client, key, asin)

@@ -4,10 +4,11 @@ import { useAuth } from '../app/auth';
 import { CopyLine, Notice } from './parts';
 import { message, useStore } from './source';
 
-interface Invite { url: string; web: string; bot: string; text: string; until: number }
+interface Invite { url: string; web: string; /** Opens the app without Telegram's website, which some networks block. */ app: string; bot: string; text: string; until: number }
 const LOOK_EVERY = 5000;
+const inApp = (bot: string, code: string) => `tg://resolve?domain=${bot}&start=${code}`;
 /** Telegram Web opens the bot from this address with the code already in it. The part after # is never sent to a server. */
-const inBrowser = (bot: string, code: string) => 'https://web.telegram.org/k/#?tgaddr=' + encodeURIComponent(`tg://resolve?domain=${bot}&start=${code}`);
+const inBrowser = (bot: string, code: string) => 'https://web.telegram.org/k/#?tgaddr=' + encodeURIComponent(inApp(bot, code));
 
 /** Made in the browser, so the private code never goes to another service. Always dark on white, or phones cannot read it. */
 function QrCode({ text }: { text: string }) {
@@ -27,7 +28,7 @@ export function Telegram({ now = false }: { now?: boolean }) {
   const start = () => run(async () => {
     const { url, minutes } = await tracker.telegramLink(), address = new URL(url), bot = address.pathname.slice(1), code = address.searchParams.get('start') ?? '';
     setOver(false);
-    setInvite({ url, web: inBrowser(bot, code), bot, text: '/start ' + code, until: Date.now() + minutes * 60_000 });
+    setInvite({ url, web: inBrowser(bot, code), app: inApp(bot, code), bot, text: '/start ' + code, until: Date.now() + minutes * 60_000 });
   });
   const begun = useRef(false);
   useEffect(() => { if (now && !begun.current) { begun.current = true; void start(); } });
@@ -60,7 +61,7 @@ export function Telegram({ now = false }: { now?: boolean }) {
     <section className="link-here"><h3>Use this device</h3><p>The chat opens with your code already in it. Press Start if you see that button. If you have used the chat before, the code is sent for you.</p>
       <div className="link-buttons"><a className="button" href={invite.web} target="_blank" rel="noreferrer">Open in Telegram Web</a><a className="button button-line" href={invite.url} target="_blank" rel="noreferrer">Open in the Telegram app</a></div>
       <p className="small">Telegram Web asks you to sign in the first time. The app button only works if the app is installed here.</p></section>
-    <details className="link-other"><summary>Nothing happened? Send the code yourself</summary><p>Send this message to <strong>@{invite.bot}</strong> in Telegram:</p><CopyLine text={invite.text} label="Message for the bot" /></details>
+    <details className="link-other"><summary>Nothing happened? Send the code yourself</summary><p>Send this message to <strong>@{invite.bot}</strong> in Telegram:</p><CopyLine text={invite.text} label="Message for the bot" /><p>A certificate warning on your phone? Some networks block Telegram’s links, but the app still works. Open this page on that phone and <a href={invite.app}>open the app directly</a>.</p></details>
     <section className="link-wait"><p role="status">Waiting for Telegram. This page updates by itself. The code is only for you and works until {new Intl.DateTimeFormat('en-IN', { hour: 'numeric', minute: '2-digit' }).format(invite.until)}.</p>
       <button className="button button-line" disabled={busy} onClick={() => void run(async () => { if (!await look()) setNote({ text: 'Nothing has arrived yet. Press Start in Telegram or send the message, then try again.', bad: true }); })}>{busy ? 'Checking…' : 'Check now'}</button>{told}</section>
   </div>;

@@ -30,7 +30,7 @@ jobs:
         id: ask
         run: |
           # The free site may need a minute to wake up. Only /next counts a try, so it is asked once it is awake.
-          curl -fsS -o /dev/null --retry 6 --retry-delay 15 --retry-all-errors --max-time 100 "$SITE/health"
+          curl -fsS -o /dev/null --retry 16 --retry-delay 15 --retry-all-errors --max-time 100 "$SITE/health"
           token=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$SITE" | jq -r .value)
           echo "::add-mask::$token"
           curl -fsS --max-time 100 -X POST -H "Authorization: Bearer $token" -o "$RUNNER_TEMP/new.json" "$SITE/api/tracker/cutouts/next"
