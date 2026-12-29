@@ -39,9 +39,11 @@ export function Field({ tone, children, className = '', as: Tag = 'section', ...
   return <Tag ref={box as never} className={'field ' + className} data-tone={base} {...rest}><div className="flood" ref={flood} aria-hidden />{children}</Tag>;
 }
 
+/** A long email address breaks before its @, and anywhere else only when that is not enough. */
+export function Address({ email }: { email: string }) { const at = Math.max(0, email.lastIndexOf('@')); return <>{email.slice(0, at)}<wbr />{email.slice(at)}</>; }
 export function AnswerWords({ product, className = '' }: { product: Product; className?: string }) {
   const { words } = answer(product);
-  return <span key={words} className={'answer ' + className}>{words}</span>;
+  return <span key={words} className={'answer ' + className} style={{ '--letters': words.length } as CSSProperties}>{words}</span>;
 }
 
 /** The shop's own photo, whole and never cut, on a place in the colour of its background (`photo-paper`). The demo products have a picture

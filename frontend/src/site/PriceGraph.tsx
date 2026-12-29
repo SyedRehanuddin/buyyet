@@ -75,7 +75,8 @@ export function PriceGraph({ points, lines: shops = [], target, name, sample = f
   const lines = Array.from({ length: Math.round((max - min) / step) + 1 }, (_, index) => min + index * step);
   const dates = small || span < 4 * DAY ? [begin, last] : [0, 1, 2, 3].map(n => begin + span * n / 3);
   const now = priced.at(-1)!, word = sample || shown.at(-1)!.price === null ? 'last' : 'now', current = picked === null ? null : shown[Math.min(picked, shown.length - 1)];
-  const lowest = priced.findIndex(point => point.price === low);
+  // The history and the lines of the shops are two answers. A check between them can bring a lower price to one of them only.
+  const lowest = Math.max(0, priced.findIndex(point => point.price === low));
   const lowEnd = priced.slice(lowest).findIndex(point => point.price !== low), lowMiddle = (Date.parse(priced[lowest].checked_at) + Date.parse(priced[lowEnd < 0 ? priced.length - 1 : lowest + lowEnd].checked_at)) / 2;
   const labels = [...(two ? drawn.filter(({ known }) => known !== null).map(({ shop, final, known }) => ({ text: final === null ? `${shop}, sold out` : `${inr(final)} ${shop}`, at: y(known!), kind: shop === drawn[1].shop ? ' graph-strong graph-text-other' : ' graph-strong' })) : [{ text: `${inr(now.price)} ${word}`, at: y(now.price), kind: ' graph-strong' }]), ...(showTarget ? [{ text: `${inr(target)} target`, at: y(target), kind: '' }] : [])];
   const places = apart(labels.map(label => label.at + 5), 22), same = two && drawn[0].final !== null && drawn[0].final === drawn[1].final;

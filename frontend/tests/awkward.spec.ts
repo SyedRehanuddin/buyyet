@@ -27,7 +27,7 @@ const pictures: Record<string, Buffer | null> = {
 /** The same photo without its background, as the server makes it. The last one is gone from the server. */
 const cutouts: Record<string, Buffer | null> = { tall: block(60, 580, 60, 580, () => DARK, [0, 0, 0, 0]), pale: block(220, 220, 180, 220, () => [250, 250, 250, 255], [0, 0, 0, 0]), coloured: null };
 const cutout = (image: string | null) => image && image in cutouts ? `/api/tracker/cutouts/${String(Object.keys(cutouts).indexOf(image)).padStart(22, '0')}.webp` : null;
-interface Case { name: string | null; price: string | null; target: string | null; image: string | null; history: number; available?: boolean | null; list?: string; lowest?: string; highest?: string; checked?: boolean }
+interface Case { name: string | null; price: string | null; target: string | null; image: string | null; history: number; available?: boolean | null; list?: string; lowest?: string; highest?: string; checked?: boolean; wrong?: boolean }
 const cases: Case[] = [
   { name: 'Patriot Memory Viper Venom DDR5 RAM 32GB (2 x 16GB) 6000MHz CL30', price: '51599.00', target: '50999.00', image: 'wide', history: 1 },
   { name: 'Donaudampfschifffahrtselektrizitätenhauptbetriebswerkbauunterbeamtengesellschaft', price: '1299999.50', target: '1249999.50', image: 'tall', history: 400, list: '1899999.00', lowest: '1199999.00', highest: '1899999.00' },
@@ -38,6 +38,7 @@ const cases: Case[] = [
   { name: 'Phone', price: '100000.00', target: '99999.00', image: 'coloured', history: 3 },
   { name: 'Wall Clock', price: '450.00', target: '899999.00', image: 'transparent', history: 2 },
   { name: 'Desk Lamp', price: null, target: '700.00', image: 'usual', history: 0, available: null, checked: false },
+  { name: 'Table Fan', price: null, target: null, image: 'usual', history: 4, available: null, checked: false, wrong: true },
   // This photo has a cut-out for the demo. In an account it must look like every other product.
   { name: 'Steel Water Bottle', price: '1000.00', target: '1000.00', image: '61wdrz1rzKL', history: 30, lowest: '100.00', highest: '1000.00' },
 ];
@@ -45,7 +46,7 @@ const now = Date.now(); // A price of a few days ago would be too old for an ans
 /** The code in the address of a public page. */
 const link = (n: number) => String(n).padStart(22, 'aB3');
 const row = (item: Case, n: number) => ({ id: uuid(n), asin: 'B0TEST' + String(n).padStart(4, '0'), url: '', name: item.name, image_url: item.image && `${photos}${item.image}.png`, cutout: cutout(item.image), price: item.price, list_price: item.list ?? null, available: item.available === undefined ? true : item.available,
-  rating: 4.3, ratings_count: 1234567, checked_at: item.checked === false ? null : new Date(now).toISOString(), failed_checks: n % 2, lowest: item.lowest ?? item.price, highest: item.highest ?? item.price, pin: null, target: item.target, share: n % 2 ? link(n) : null });
+  rating: 4.3, ratings_count: 1234567, checked_at: item.checked === false ? null : new Date(now).toISOString(), failed_checks: n % 2, lowest: item.lowest ?? item.price, highest: item.highest ?? item.price, pin: null, target: item.target, share: n % 2 ? link(n) : null, wrong_link: item.wrong === true });
 const past = (item: Case) => Array.from({ length: item.history }, (_, k) => ({ checked_at: new Date(now - (item.history - 1 - k) * 6 * 3600_000).toISOString(), price: item.price === null ? null : k === item.history - 1 ? item.price : Math.floor(k / Math.max(1, item.history / 20)) % 3 ? item.highest ?? item.price : item.lowest ?? item.price, available: item.price !== null }));
 
 /** The longest, the emptiest and the usual reply for the lower part of the product page. */
@@ -144,6 +145,13 @@ async function faults(page: Page): Promise<string[]> {
     document.querySelectorAll('.strip-answer').forEach(block => { const answer = block.querySelector('.answer')!.getBoundingClientRect(), box = block.getBoundingClientRect(); if (answer.right > box.right - 8) found.push(`${block.textContent} runs ${Math.round(answer.right - box.right + 8)}px too far in its colour`); });
     const picks = [...document.querySelectorAll('.hero-pick button')].map(button => Math.round(button.getBoundingClientRect().top));
     if (new Set(picks).size > 1) found.push('the small photos do not stand in one row');
+    // An amount or an ordinary email address in two pieces is hard to read.
+    document.querySelectorAll('.versus strong, .account-menu strong').forEach(part => {
+      const range = document.createRange(), text = [...part.childNodes].filter(node => node.nodeType === Node.TEXT_NODE && node.textContent!.length < 25);
+      for (const node of text) { range.selectNodeContents(node); if (new Set([...range.getClientRects()].map(box => Math.round(box.top))).size > 1) found.push(`${node.textContent} is split over two lines`); }
+    });
+    const top = document.querySelector('.top-member nav:has(.account)'), last_link = top && [...top.querySelectorAll(':scope > a')].filter(seen).at(-1);
+    if (last_link && seen(top.querySelector('.account')!) && top.querySelector('.account')!.getBoundingClientRect().left - last_link.getBoundingClientRect().right < 6) found.push('the account button touches the link before it');
     document.querySelectorAll('.amount input').forEach(input => { if (input.scrollWidth > input.clientWidth + 1) found.push('the target amount is cut off'); });
     return [...new Set(found)];
   });
@@ -297,7 +305,7 @@ for (const [width, height] of [[390, 844], [1512, 777]] as const) test(`a photo 
     await settle();
   }
   // On the page of one product the place moves with its photo, never the photo alone.
-  await page.goto(secure + '/#/products/' + uuid(10));
+  await page.goto(secure + '/#/products/' + uuid(11));
   await expect(page.locator('.one-photo .photo-ready')).toBeVisible();
   for (const target of ['1100', '960', '400']) {
     await page.locator('.amount-box input').fill(target); await page.locator('.amount-box input').press('Enter');

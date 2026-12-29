@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useAuth } from '../app/auth';
 import type { Tone } from './answer';
-import { Field, Ground, type GroundLine } from './parts';
+import { Address, Field, Ground, type GroundLine } from './parts';
 
 /** Leads home: to the own products for whoever is signed in. */
 export const Brand = () => useMember() ? <Mark href="#/products" name="my products" /> : <Mark href="#/" />;
@@ -18,7 +18,7 @@ export function useMember() {
   if (status !== 'checking') return known;
   try { return localStorage.getItem(HINT) === '1'; } catch { return false; }
 }
-/** Two presses, so nobody signs out by accident. On a narrow phone it also holds Settings, because the header has no room for it there. */
+/** Two presses, so nobody signs out by accident. Settings comes first, for the pages and the smallest phones whose header has no room for it. */
 export function Account({ wide = false, current = false }: { /** Only where there is room for it. */ wide?: boolean; current?: boolean }) {
   const auth = useAuth(), [open, setOpen] = useState(false), [failed, setFailed] = useState(false), id = useId(), box = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -31,14 +31,15 @@ export function Account({ wide = false, current = false }: { /** Only where ther
   // Without an answer nobody knows whether it worked, and this button is gone. The home page or the demo would then look signed out, so go where it is said.
   const leave = async () => { if (await auth.logout()) return; if (button.current) setFailed(true); else window.location.assign('/#/products'); };
   return <div ref={box} className={'account' + (wide ? ' top-wide' : '')}><button ref={button} type="button" className="account-open" aria-label="Your account" aria-expanded={open} aria-controls={id} data-current={current || undefined} onClick={() => { setFailed(false); setOpen(!open); }}><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden fill="none" stroke="currentColor" strokeWidth="2.4"><circle cx="12" cy="8" r="4.3" /><path d="M3.5 21c.6-4.3 4-6.6 8.5-6.6s7.9 2.3 8.5 6.6" /></svg></button>
-    <div id={id} className="account-menu" hidden={!open}>{auth.account && <p>Signed in as <strong>{auth.account.email}</strong></p>}<a className="account-settings" href="/#/settings" onClick={() => setOpen(false)}>Settings</a>
-      <button type="button" className="button" disabled={auth.busy || auth.status !== 'authenticated'} onClick={() => void leave()}>{auth.busy ? 'Signing out…' : 'Sign out'}</button>{failed && <p role="alert">That didn’t work. Reload the page and try again.</p>}</div></div>;
+    <div id={id} className="account-menu" hidden={!open}>{auth.account && <p>Signed in as <strong><Address email={auth.account.email} /></strong></p>}
+      <a className="button account-settings" href="/#/settings" onClick={() => setOpen(false)}><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M3 7h9M20 7h1M3 17h1M12 17h9" /><circle cx="16" cy="7" r="3" /><circle cx="8" cy="17" r="3" /></svg><span><b>Settings</b> <small>Telegram, email and account</small></span></a>
+      <button type="button" className="button button-line" disabled={auth.busy || auth.status !== 'authenticated'} onClick={() => void leave()}>{auth.busy ? 'Signing out…' : 'Sign out'}</button>{failed && <p role="alert">That didn’t work. Reload the page and try again.</p>}</div></div>;
 }
 export function Header({ demo = false, current }: { demo?: boolean; current?: 'products' | 'updates' | 'settings' }) {
   const signedIn = useMember(), member = signedIn && !demo;
   return <header className={'top' + (signedIn || demo ? ' top-member' : '')}><Brand />
     <nav aria-label="Main">{member
-      ? <><a href="#/products" aria-current={current === 'products' ? 'page' : undefined}>My products</a><a href="#/updates" aria-current={current === 'updates' ? 'page' : undefined}>Updates</a><a className="top-settings" href="#/settings" aria-current={current === 'settings' ? 'page' : undefined}>Settings</a><Account current={current === 'settings'} /></>
+      ? <><a href="#/products" aria-label="My products" aria-current={current === 'products' ? 'page' : undefined}><span className="top-my">My products</span><span className="top-products">Products</span></a><a href="#/updates" aria-current={current === 'updates' ? 'page' : undefined}>Updates</a><a className="top-settings" href="#/settings" aria-current={current === 'settings' ? 'page' : undefined}>Settings</a><Account current={current === 'settings'} /></>
       : <>{demo ? <><a href="#/demo" aria-current={current === 'products' ? 'page' : undefined}>Products</a><a href="#/demo/updates" aria-current={current === 'updates' ? 'page' : undefined}>Updates</a></> : <a className="top-wide" href="#/demo">Demo</a>}{signedIn ? <><a className="button" href="#/products">My products</a><Account wide /></> : <>{/* Two pages and a button fill a phone in the demo. The sign-up page leads to the sign-in. */}<a className={demo ? 'top-wide' : undefined} href="#/login">Sign in</a><a className="button top-wide" href="#/register">Create account</a><a className={'button top-narrow' + (demo ? ' top-always' : '')} href="#/register">Sign up</a></>}</>}</nav>
   </header>;
 }

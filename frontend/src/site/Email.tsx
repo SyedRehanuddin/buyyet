@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../app/auth';
-import { Notice } from './parts';
+import { Address, Notice } from './parts';
 import { message, useStore } from './source';
 
 /** Price alerts by email. The first time, a link checks that the address is really theirs. */
@@ -16,7 +16,7 @@ export function Email({ now = false }: { /** Starts at once instead of asking fi
   useEffect(() => { if (now && !begun.current) { begun.current = true; void start(); } });
   const stop = () => run(async () => { await tracker.emailOff(); setAsked(false); setEmail(false); });
   if (!list) return <p role="status">Loading…</p>;
-  const address = <strong className="email">{account?.email}</strong>, told = error && <Notice tone="error">{error}</Notice>;
+  const address = <strong className="email"><Address email={account?.email ?? ''} /></strong>, told = error && <Notice tone="error">{error}</Notice>;
   if (list.email_alerts) return <><p>On. Price alerts also go to {address}.</p><button className="button button-line" disabled={busy} onClick={() => void stop()}>Turn off</button>{told}</>;
   if (!list.email_ready) return <p>Emails can’t be sent right now. Telegram still works.</p>;
   if (asked) return <><p role="status">Almost done. Open the link we sent to {address}. Not there after a few minutes? Look in Spam.</p><button className="button button-line" disabled={busy} onClick={() => void start()}>{busy ? 'Sending…' : 'Send it again'}</button>{told}</>;

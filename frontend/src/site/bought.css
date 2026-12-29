@@ -4,7 +4,7 @@
 .paid-shops { display: flex; flex-wrap: wrap; gap: 0 26px; margin: 0; padding: 0; border: 0; } .paid-shops legend { padding: 0; font-weight: 600; } .paid-shops label { display: flex; align-items: center; gap: 10px; min-height: 48px; cursor: pointer; }
 .paid-form input[type='radio'] { width: 22px; min-height: 22px; height: 22px; margin: 0; accent-color: var(--text); }
 .paid-form input:not([type='radio']) { display: block; width: 100%; min-height: 54px; margin-top: 8px; padding: 10px 16px; border: 2px solid var(--text); border-radius: 10px; background: transparent; }
-.bought-link { display: flex; align-items: center; width: fit-content; min-height: 44px; margin-left: 10px; font-weight: 600; } .bought > p a { display: inline-block; padding-block: 10px; font-weight: 600; }
+.bought-link { display: flex; align-items: center; width: fit-content; min-height: 44px; font-weight: 600; } .bought > p a { display: inline-block; padding-block: 10px; font-weight: 600; }
 .door .bought-link { margin: 20px 0 0; }
 .bought { padding-block: clamp(20px, 3vw, 48px) clamp(72px, 9vw, 140px); } .bought > p { margin-top: 26px; }
 .bought li { display: grid; grid-template-columns: clamp(96px, 14vw, 200px) minmax(0, 1fr); gap: 20px clamp(20px, 5vw, 80px); align-items: center; padding-block: clamp(26px, 3.6vw, 52px); border-bottom: 1px solid var(--line); }
@@ -12,6 +12,7 @@
 .bought-photo { aspect-ratio: 1; padding: clamp(10px, 1.6vw, 24px); border-radius: 14px; background: var(--tone); color: var(--ink); }
 .bought h2 { font-family: inherit; font-size: clamp(1.222rem, 2.1vw, 1.778rem); font-weight: 700; line-height: 1.2; } .bought-words > * + * { margin-top: 12px; }
 .bought-paid { font-size: 1.111rem; font-weight: 600; } .bought-paid b { margin-right: .25em; font-size: clamp(2.222rem, 4.6vw, 3.778rem); line-height: 1; }
+@media (max-width: 760px) { .bought-paid b { display: block; margin-bottom: 4px; } }
 .bought-tools { display: flex; flex-wrap: wrap; gap: 0 26px; } .bought-tools a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
 
 .topics { padding-bottom: clamp(72px, 9vw, 140px); }

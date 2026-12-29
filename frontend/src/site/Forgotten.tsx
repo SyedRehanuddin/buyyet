@@ -5,7 +5,7 @@ import { createForgottenPassword, type Sent } from '../lib/forgotten-password';
 import { inr } from './answer';
 import { demoProducts } from './demo-data';
 import { Scene } from './Frame';
-import { Notice, Photo } from './parts';
+import { Address, Notice, Photo } from './parts';
 
 const passwords = createForgottenPassword();
 const reason = (failure: unknown) => failure instanceof AuthError ? failure.message : 'That didn’t work. Try again.';
@@ -28,7 +28,7 @@ export function Forgot() {
     setProblem(''); setBusy(true);
     try { setSent(await passwords.ask(email)); } catch (failure) { setProblem(reason(failure)); } finally { setBusy(false); }
   }
-  if (sent) return <Scene title={sent.email ? 'Check your email.' : 'Check Telegram.'} words={`The link works once, for ${sent.minutes} minutes.`} beside={<section className="door-form" aria-label="Link sent"><div role="status" className="door-sent"><p>If <b>{email.trim()}</b> has an account here, a link is on its way.</p>
+  if (sent) return <Scene title={sent.email ? 'Check your email.' : 'Check Telegram.'} words={`The link works once, for ${sent.minutes} minutes.`} beside={<section className="door-form" aria-label="Link sent"><div role="status" className="door-sent"><p>If <b><Address email={email.trim()} /></b> has an account here, a link is on its way.</p>
       {sent.email && <p><b>Email.</b> If it isn’t there after a few minutes, look in Spam.</p>}
       {sent.telegram && <p><b>Telegram.</b> {sent.email ? 'If you connected it, look there too.' : 'Emails can’t be sent right now, so the link only goes to Telegram, if you connected it.'}</p>}
       {sent.crowded && <p>Many links were asked for from your internet connection today. If none comes, try again tomorrow or from another connection, such as mobile data.</p>}</div>

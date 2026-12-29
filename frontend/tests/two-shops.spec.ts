@@ -61,6 +61,13 @@ test('a different version is warned about, and saying no starts again', async ({
   await page.getByRole('button', { name: 'No, try another link' }).click();
   await expect(page.getByLabel('Flipkart link')).toBeFocused(); await expect(page.getByLabel('Flipkart link')).toHaveValue(''); expect(asked.length).toBe(1);
 });
+test('a check between the two answers about the past does not break the page', async ({ page, baseURL }) => {
+  await member(page, baseURL!, { items: [pair] });
+  await page.route(/\/shops$/, route => route.fulfill({ json: [lines[0], { ...lines[1], points: [...lines[1].points, { checked_at: new Date().toISOString(), price: '850.00', available: true }] }] }));
+  await page.goto(`${secure}/#/products/${id}`);
+  await expect(page.getByRole('heading', { name: 'Price history' })).toBeVisible();
+  await expect(page.locator('.graph-now').first()).toBeVisible();
+});
 test('both prices, both lines and the PIN code of a compared product', async ({ page, baseURL }) => {
   await member(page, baseURL!, { items: [pair] });
   await page.goto(`${secure}/#/products/${id}`);

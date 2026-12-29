@@ -121,8 +121,8 @@ test('phone: the demo offers an account, and the target covers neither its last 
     const amount = page.getByLabel('Buy at or below'); await amount.fill('22,999');
     expect(await amount.evaluate((box: HTMLInputElement) => box.scrollWidth - box.clientWidth), `${width}`).toBeLessThanOrEqual(0);
     await page.goto('/#/home');
-    await expect(page.locator('.stage-handle')).toBeVisible();
-    const handle = (await page.locator('.stage-handle').boundingBox())!;
+    await expect(page.locator('.hero .stage-handle')).toBeVisible();
+    const handle = (await page.locator('.hero .stage-handle').boundingBox())!;
     expect(handle.width, `${width}`).toBeLessThan(width * 0.45); expect(handle.height).toBeGreaterThanOrEqual(44);
   }
 });
@@ -217,18 +217,24 @@ test('member: signing out from any page takes two presses', async ({ page, baseU
   expect(state.calls).toEqual([]);
   await open.press('Enter');
   await page.keyboard.press('Tab');
+  await expect(page.locator('.account-settings')).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(out).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Sign in', level: 1 })).toBeVisible();
   await expect(page.getByText('You have signed out.')).toBeVisible();
   expect(state.calls).toHaveLength(1);
 });
-test('member: a small phone has Settings and Sign out in the account menu', async ({ page, baseURL }) => {
-  await page.setViewportSize({ width: 360, height: 700 });
+for (const width of [320, 360, 1440]) test(`member: Settings and Sign out are easy to find in the account menu, ${width} wide`, async ({ page, baseURL }) => {
+  await page.setViewportSize({ width, height: 700 });
   await account(page, baseURL!);
   await page.goto(secure + '/#/updates');
+  // The smallest phones have room for it only in the menu.
+  await expect(page.locator('.top-settings')).toBeVisible({ visible: width > 350 });
+  await expect(page.getByLabel('Main').getByRole('link', { name: 'My products' })).toBeVisible();
   await page.getByRole('button', { name: 'Your account' }).click();
-  await page.getByLabel('Main').getByRole('link', { name: 'Settings' }).click();
+  await page.locator('.account-menu').getByRole('link', { name: 'Settings' }).click();
+  await expect(page.locator('.account-menu')).toBeHidden();
   await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
   await page.getByRole('button', { name: 'Your account' }).click();
   await page.getByLabel('Main').getByRole('button', { name: 'Sign out', exact: true }).click();
@@ -307,7 +313,7 @@ for (const address of ['/#/products', '/#/products/' + ids[0], '/#/settings']) t
   await account(page, baseURL!);
   await page.goto(secure + address);
   await page.getByRole('button', { name: 'Your account' }).click();
-  await expect(page.getByLabel('Main').getByRole('link', { name: 'Settings' })).toBeVisible();
+  await expect(page.locator('.account-menu').getByRole('link', { name: 'Settings' })).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });

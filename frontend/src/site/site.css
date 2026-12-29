@@ -25,6 +25,7 @@ h2 { font-size: clamp(2.222rem, 5.2vw, 4.222rem); line-height: 1; text-wrap: bal
 p { text-wrap: pretty; }
 .wrap { padding-inline: var(--side); }
 .small { font-size: 0.833rem; color: var(--soft); }
+b, strong { font-weight: 700; }
 .skip { position: fixed; top: 8px; left: 8px; z-index: 9; padding: 12px 18px; background: var(--ink); color: #fff; transform: translateY(-80px); }
 .skip:focus { transform: none; }
 
@@ -56,10 +57,13 @@ p { text-wrap: pretty; }
 .top-narrow { display: none; } .hero-near { display: none; } .hero-hint span { display: inline-block; }
 .top .button { align-self: center; min-height: 46px; padding-block: 6px; border-color: var(--tone, var(--wait)); background: var(--tone, var(--wait)); color: var(--ink); }
 .account { position: relative; align-self: center; margin-left: -8px; } .account-open { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 2px solid transparent; border-radius: 50%; background: none; color: #fff; } .account-open[aria-expanded='true'] { border-color: #fff; }
-.account-menu { position: absolute; right: 0; top: calc(100% + 18px); z-index: 3; width: max-content; min-width: 230px; max-width: min(340px, calc(100vw - 2 * var(--side))); padding: 20px; border: 1px solid #fff4; border-radius: 14px; background: #0c0a05; color: #fff; box-shadow: 0 18px 40px rgb(0 0 0 / .35); font-size: 1rem; font-weight: 400; line-height: 1.4; }
-.account-menu[hidden] { display: none; } .account-menu strong { display: block; overflow-wrap: anywhere; } .account-menu > * + * { margin-top: 14px; } .top .account-menu .button { width: 100%; border-color: #fff; background: #fff; color: #17130a; }
-.top nav .account-settings.account-settings { display: none; }
-@media (hover: hover) { .account-open:hover { border-color: #fff6; } }
+.account-menu { position: absolute; right: 0; top: calc(100% + 18px); z-index: 3; width: max-content; min-width: 230px; max-width: min(340px, calc(100vw - 2 * var(--side))); padding: 18px; border: 2px solid var(--ink); border-radius: 14px; background: #fbf6ea; color: var(--ink); box-shadow: 0 18px 40px rgb(0 0 0 / .35); font-size: 1rem; font-weight: 400; line-height: 1.4; }
+.account-menu[hidden] { display: none; } .account-menu p { font-size: .889rem; } .account-menu strong { display: block; font-size: 1rem; overflow-wrap: anywhere; } .account-menu > * + * { margin-top: 12px; }
+/* A light card, so it stands out on a dark page too. Settings is what people look for in it, so that is the strong button. */
+.top .account-menu .button { width: 100%; min-height: 48px; border-color: var(--ink); background: var(--ink); color: #fff; } .top .account-menu .button-line { background: none; color: var(--ink); }
+.top .account-menu .account-settings { justify-content: flex-start; gap: 14px; min-height: 62px; margin-top: 16px; padding-inline: 16px; text-align: left; line-height: 1.25; } .account-settings svg { flex: none; } .account-settings :is(b, small) { display: block; } .account-settings small { font-size: .833rem; font-weight: 500; color: #d8cfb9; }
+.top-products { display: none; }
+@media (hover: hover) { .account-open:hover { border-color: #fff6; } .top .account-menu .button:not(:disabled):hover { background: #3b3320; color: #fff; } }
 @media (hover: hover) { .top .button:hover { border-color: #fff; background: #fff; color: var(--ink); } }
 
 .answer { display: block; line-height: .84; white-space: nowrap; }
@@ -218,7 +222,7 @@ p { text-wrap: pretty; }
 .strip-answer .photo { flex: none; width: clamp(84px, 9.4vw, 148px); height: clamp(74px, 8vw, 126px); } .strip-answer .photo-holder { transition: transform .45s linear(0, .5 18%, 1.14 42%, .96 64%, 1); }
 /* A photo that still has its background is a small card on the colour, in the middle of the place of the others. */
 .strip-answer .photo-paper { width: clamp(74px, 8vw, 126px); margin-inline: clamp(5px, .7vw, 11px); } :is(.strip-answer, .news-photo, .bought-photo) .photo-paper { padding: clamp(5px, .5vw, 8px); border-radius: 12px; } :is(.strip-answer, .news-photo, .bought-photo) .photo-failed { padding: 0; background: none; }
-.strip .answer { font-size: clamp(2.5rem, 5.5vw, 5.444rem); }
+.strip .answer { font-size: min(clamp(2.5rem, 5.5vw, 5.444rem), 53vw / var(--letters)); }
 .strip-name strong { display: block; margin-bottom: 4px; font-size: clamp(1.056rem, 1.55vw, 1.278rem); font-weight: 700; line-height: 1.18; letter-spacing: -.012em; text-wrap: balance; }
 .strip-name > span { display: block; color: var(--soft); text-wrap: balance; }
 .spark { display: block; min-width: 0; min-height: 92px; }
@@ -244,7 +248,7 @@ p { text-wrap: pretty; }
 .sort > span { font-weight: 600; color: var(--soft); }
 .board-main { padding: clamp(18px, 3.4svh, 48px) var(--side) clamp(28px, 4.4svh, 56px); }
 .board .headline { font-size: min(17vw, clamp(3rem, 9.2vw, 8.667rem)); }
-.board-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 40px; margin-top: 20px; } .board-line p { margin: 0 !important; } .board-line .actions { align-items: center; }
+.board-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 40px; margin-top: 20px; } .board-line p { margin: 0 !important; } .board-line .actions { align-items: center; column-gap: 22px; }
 .board-main p { margin-top: 20px; font-size: 1.111rem; font-weight: 400; }
 .after { display: grid; grid-template-columns: minmax(0, 1.6fr) auto; gap: 30px 60px; align-items: end; padding-block: clamp(56px, 7vw, 110px); }
 .after > div > p { max-width: 40em; margin-top: 16px; }
@@ -266,7 +270,7 @@ label { font-weight: 600; }
 .one-answer { grid-column: 1; container-type: inline-size; margin-block: clamp(20px, 2.8svh, 36px) clamp(14px, 2.4svh, 30px); }
 .one-answer .answer { font-size: min(28cqi, 25svh); margin-left: -.02em; padding-bottom: .12em; }
 /* "Checking." and "Sold out." are longer than the other answers. */
-[data-tone='none'].one:not(.shared) .one-answer .answer { font-size: min(26cqi, 21svh); }
+[data-tone='none'].one:not(.shared) .one-answer .answer { font-size: min(26cqi, 21svh, calc(240cqi / var(--letters))); }
 .one-ways { display: flex; flex-wrap: wrap; gap: 0 26px; } .own { scroll-margin-top: 28px; } .own h2:focus { outline: none; }
 .one-photo { grid-column: 2; grid-row: 1 / span 3; height: clamp(160px, min(42svh, 28vw), 560px); margin-top: 14px; align-self: center; } .one-photo .photo { justify-items: end; }
 /* A photo with its background is a card of medium size in the same place. The page has no other photo in .one-main. */
@@ -304,7 +308,7 @@ label { font-weight: 600; }
 .graph-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px 30px; min-height: 48px; margin-bottom: 14px; }
 .graph-each { margin-right: 22px; } .graph-read b { font-size: 1.333rem; font-weight: 800; letter-spacing: -.015em; }
 .choices { display: inline-flex; flex-wrap: wrap; gap: 6px; }
-.choices button { min-height: 44px; padding: 6px 16px; border: 2px solid transparent; border-radius: 10px; background: none; font-weight: 600; }
+.choices button { min-height: 44px; padding: 6px 16px; border: 2px solid var(--line); border-radius: 10px; background: none; font-weight: 600; }
 .choices button[aria-pressed='true'] { border-color: var(--text); }
 .graph-box { min-height: 300px; }
 .graph svg { display: block; overflow: visible; touch-action: pan-y; cursor: crosshair; }
@@ -372,7 +376,7 @@ label { font-weight: 600; }
 .quiet select { min-height: 48px; padding: 8px 12px; border: 2px solid var(--text); border-radius: 10px; background: var(--page); color: var(--text); font: inherit; }
 .email { overflow-wrap: anywhere; }
 .sessions li { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding-bottom: 14px; max-width: 36em; }
-.sessions strong { display: block; }
+.sessions strong { display: block; } .sessions .text-button { flex: none; }
 .guarded-end summary { color: var(--alarm); } .guarded-end .button { border-color: var(--alarm); background: var(--alarm); color: var(--page); }
 .guarded form { max-width: 430px; padding-block: 14px 26px; }
 
@@ -421,9 +425,10 @@ label { font-weight: 600; }
   .add { grid-template-columns: 1fr 1fr; } .add-link { grid-column: 1 / -1; } .add .button { justify-self: start; }
 }
 @media (max-width: 760px) {
+  .graph-each { display: block; margin-right: 0; }
   :root { font-size: 106.25%; }
   .top { min-height: 60px; margin-bottom: 8px; font-size: 1rem; } .top-member .brand span { display: none; } .top-wide { display: none !important; } .top .button.top-narrow { display: inline-flex; min-height: 44px; padding-inline: 14px; }
-  .account { margin-right: -8px; } .account-menu { right: 8px; top: calc(100% + 12px); }
+  .top .account { margin: 0 -8px 0 -4px; } .account-menu { right: 8px; top: calc(100% + 12px); }
   .brand { font-size: min(1.5rem, 7vw); gap: 9px; } .brand svg { width: 32px; height: 32px; }
   .hero-main { display: flex; flex-direction: column; min-height: 0; gap: 0; padding-bottom: 36px; }
   .hero h1 { margin-bottom: 4px; font-size: 1.056rem; } .hero-question { font-size: 1.278rem; padding-right: 10%; }
@@ -439,7 +444,7 @@ label { font-weight: 600; }
   .stage { --gap: max(32px, 1.85rem); /* Larger letters make the target higher, and it must not touch the label. */ } .stage-line { stroke-width: 3; } .stage-busy { stroke-width: 1.2; }
   /* The words stand under the amount, so the handle leaves the middle of the line free, where the lowest price often is. */
   .stage-handle { display: inline-grid; grid-template-columns: auto auto; column-gap: 6px; padding: 5px 16px 6px 12px; } .stage-handle svg { grid-row: 1 / span 2; margin-right: 2px; } .stage-handle :is(b, span) { grid-column: 2; } .stage-handle span { font-size: .8rem; line-height: 1.15; }
-  .versus-row { grid-template-columns: minmax(0, 1fr); } .versus-row li { min-height: 170px; padding: 16px; } .versus-row strong { font-size: min(13vw, 4rem); }
+  .versus-row { grid-template-columns: minmax(0, 1fr); } .versus-row li { min-height: 170px; padding: 16px; } .versus-row strong { font-size: min(11.2vw, 4rem); white-space: nowrap; }
   .tell, .past-words, .clock-words, .own-parts, .setting, .limits > .wrap, .limits dl > div { grid-template-columns: minmax(0, 1fr); }
   .tell { gap: 48px; } .steps ol { grid-template-columns: minmax(0, 1fr); gap: 22px; }
   .day { grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 32px; }
@@ -447,9 +452,9 @@ label { font-weight: 600; }
   .day li:last-child { min-height: 230px; padding: 14px 18px 18px; }
     .strip { grid-template-columns: minmax(0, 1fr) auto; gap: 10px 16px; padding: 10px var(--side) 16px; }
   .strip-answer { grid-column: 1 / -1; justify-content: space-between; gap: 8px; min-height: 112px; padding: 12px 12px 12px 16px; }
-  .strip-answer .photo { order: 1; flex: 0 1 106px; width: auto; min-width: 0; height: 88px; } .strip-answer .photo-paper { flex-basis: 88px; height: auto; aspect-ratio: 1; margin: 0; } .strip .answer { font-size: 14.5vw; } .strip-price strong { font-size: 1.667rem; }
+  .strip-answer .photo { order: 1; flex: 0 1 106px; width: auto; min-width: 0; height: 88px; } .strip-answer .photo-paper { flex-basis: 88px; height: auto; aspect-ratio: 1; margin: 0; } .strip .answer { font-size: min(14.5vw, 130vw / var(--letters)); } .strip-price strong { font-size: 1.667rem; }
   .strip-answer { grid-row: auto; } .strip .spark { order: 1; grid-column: 1 / -1; grid-row: auto; }
-  .sort .choices { display: grid; grid-template-columns: 1fr 1fr; width: 100%; } .sort button:not([aria-pressed='true']) { border-color: var(--line); }
+  .sort .choices { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
   .after { grid-template-columns: minmax(0, 1fr); }
   .one-main { display: flex; flex-direction: column; }
   .one-answer { width: 100%; margin-block: 16px 0; }
@@ -464,7 +469,8 @@ label { font-weight: 600; }
   .one-main:has(.photo-paper, .photo-just) .amount { grid-row: 7; } .one-main:has(.photo-paper, .photo-just) :is(.one-status, .one-tools > p) { grid-row: 8; } .one-bare .one-main:has(.photo-paper, .photo-just) { grid-template-rows: auto; } .one-photo .photo-just { width: 100%; height: 100%; }
   .one-stage { flex: 1 0 280px; margin-block: calc(2rem - 10px) 18px; }
   .stage-first { --now: 34%; } .stage-still .stage-next { left: calc(100% - var(--now)); } .stage-first .stage-next { top: 0; bottom: 0; } .stage-start { display: none; } .stage-small { display: inline; }
-  .plain-head > .choices { gap: 0; } .plain-head > .choices button { padding-inline: 8px; font-size: .917rem; white-space: nowrap; }
+  .plain-head > .choices button { padding-inline: 10px; font-size: .917rem; white-space: nowrap; }
+  .many { padding-bottom: 40px; } .hero-offer { margin-top: clamp(0px, (100svh - 664px) / 4, 10px); } .quiet label { width: 9.5em; justify-content: space-between; }
   /* The button to the shop is what a message was opened for, so it stands above the graph. */
   .one-tools { display: contents; } .one-tools .actions, .one-tools > .button { order: 1; margin-top: 16px; } .one-stage { order: 2; } .amount { order: 3; } .one-status, .one-tools > p { order: 4; flex: none; min-height: 32px; margin-top: 14px; } .one-tools .actions .button { flex: 1; padding-inline: 12px; white-space: nowrap; }
   .amount { justify-content: space-between; } .one-bare .amount { margin-top: 18px; }
@@ -505,6 +511,9 @@ label { font-weight: 600; }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .28s; }
 ::view-transition-group(*) { animation-duration: .42s; animation-timing-function: cubic-bezier(.3, .1, .2, 1); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
-/* A narrow phone has no room for Settings in the header, so it stands in the account menu there. */
+/* A narrow phone says "Products", so that Settings has room in the header. Only the smallest ones have it in the account menu alone. */
 @media (max-width: 350px) { .top .button.top-narrow:not(.top-always) { display: none; } .top.top-member .button.top-always { padding-inline: 7px; } }
-@media (max-width: 380px) { .top.top-member nav { gap: 0 10px; } .top nav a.top-settings.top-settings { display: none; } .top nav .account-settings.account-settings { display: flex; } .account-open[data-current] { border-color: var(--wait); } }
+@media (max-width: 380px) { .top.top-member { gap: 10px; font-size: .944rem; } .top.top-member nav { gap: 0 11px; } .top-products { display: inline; } .top .account { margin-left: 0; }
+  .top-my, .room { display: none; }
+  .button { padding-inline: 20px; } .sort .choices button { padding-inline: 6px; font-size: .889rem; } .plain-head > .choices button { padding-inline: 9px; } .add label { font-size: .944rem; } .strip-target::before { width: 14px; margin-right: 6px; } }
+@media (max-width: 350px) { .top nav a.top-settings.top-settings { display: none; } .account-open[data-current] { border-color: var(--wait); } }

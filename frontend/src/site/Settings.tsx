@@ -7,7 +7,7 @@ import { moment } from './answer';
 import { Choices } from './Choices';
 import { Email } from './Email';
 import { PlainPage } from './Frame';
-import { Notice } from './parts';
+import { Address, Notice } from './parts';
 import { message, useStore } from './source';
 import { Telegram } from './Telegram';
 
@@ -48,7 +48,7 @@ export function Settings() {
   const auth = useAuth(), { preference, setPreference } = useTheme(), { list } = useStore();
   const looks: [ThemePreference, string][] = [['light', 'Light'], ['dark', 'Dark'], ['system', 'Same as this device']];
   return <PlainPage current="settings"><div className="plain-head"><h1 tabIndex={-1} className="headline">Settings</h1>
-      <div className="signed"><p>Signed in as <strong className="email">{auth.account?.email}</strong></p><button className="button button-line" disabled={auth.busy} onClick={() => void auth.logout()}>Sign out</button></div></div>
+      <div className="signed"><p>Signed in as <strong className="email"><Address email={auth.account?.email ?? ''} /></strong></p><button className="button button-line" disabled={auth.busy} onClick={() => void auth.logout()}>Sign out</button></div></div>
     <Row title="Telegram"><Telegram /></Row>
     <Row title="Email"><Email /></Row>
     <Row title="Extra alerts"><Choices /></Row>
