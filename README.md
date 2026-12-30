@@ -145,7 +145,7 @@ The full application also needs PostgreSQL and API keys for the price services. 
 - **Inactive tracking:** without Telegram or email alerts, a product is checked for seven days. Checks resume once a channel is connected.
 - **Price comparison:** delivery charges, coupons and bank offers are not included.
 - **Product photos:** some keep their background because the job rejects results that don't look clean.
-- **Availability:** the free server sleeps from 3 to 5 AM India time on Sundays and Mondays. Opened then, the site often shows an error page of the hosting service first. Reload it a few times and it wakes up.
+- **Availability:** the free server sleeps from 3 to 6 AM India time on Sundays and Mondays. Opened then, the site often shows an error page of the hosting service first. Reload it a few times and it wakes up.
 
 ## License
 

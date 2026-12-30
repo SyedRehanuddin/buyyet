@@ -41,7 +41,7 @@ def test_a_good_run_and_a_site_that_never_wakes(tmp_path):
 
 
 @pytest.mark.parametrize('day, hour, by, asks', [
-    (7, '02', 'schedule', True), (7, '03', 'schedule', False), (1, '04', 'schedule', False), (1, '05', 'schedule', True),
+    (7, '02', 'schedule', True), (7, '03', 'schedule', False), (1, '05', 'schedule', False), (1, '06', 'schedule', True),
     (2, '03', 'schedule', True), (6, '04', 'schedule', True), (7, '04', 'workflow_dispatch', True)])
 def test_a_late_run_lets_the_site_rest(tmp_path, day, hour, by, asks):
     code, said, asked = job(tmp_path, day=day, hour=hour, by=by)

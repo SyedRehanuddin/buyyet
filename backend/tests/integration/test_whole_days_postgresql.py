@@ -1,7 +1,7 @@
 """Whole days of the tracker on a clock of its own. See pretend.py.
 
 The site lives as it does online: it looks for due products a minute after its start and then every hour, GitHub asks as well,
-and it rests from 3 to 5 on two nights a week, or longer when the first calls in the morning are lost. Prices move, people come
+and it rests from 3 to 6 on two nights a week, or longer when the first calls in the morning are lost. Prices move, people come
 and go, services fail. In the end every message is compared with the prices of the pretend shops: none may be missing, wrong, late
 or twice.
 """
@@ -139,7 +139,7 @@ class Town:
             elif what == 'sleep':
                 if not awake_at(at):  # Only on some nights
                     self.awake = False
-                    self.morning = at.replace(hour=5, minute=0, second=20) + timedelta(minutes=self.chance.choice([0, 2, 5, 15, 60]))
+                    self.morning = at.replace(hour=6, minute=0, second=20) + timedelta(minutes=self.chance.choice([0, 2, 5, 15, 60]))
             elif what == 'wake':
                 self.wake()
             elif what == 'timer':  # GitHub. It never asks while the site rests, see price-checks.yml.

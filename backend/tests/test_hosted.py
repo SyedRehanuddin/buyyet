@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib, base64, re
 from datetime import datetime, timedelta, timezone
 from time import sleep
+from types import SimpleNamespace
 import pytest
 from starlette.testclient import TestClient
 
@@ -16,6 +17,12 @@ SITE = 'https://example.onrender.com'
 DATABASE = 'postgresql+psycopg://stocktracker_app:not-real@ep-example.ap-southeast-1.aws.neon.tech/stocktracker_v2?sslmode=verify-full'
 VISIT = {'x-forwarded-proto': 'https', 'cf-connecting-ip': '203.0.113.7'}
 SCRIPT = "\n  document.title = 'x';\n"
+
+
+@pytest.fixture(autouse=True)
+def no_database(monkeypatch):
+    """The address above is made up, and nobody on the internet is asked for it: opening it fails at once."""
+    monkeypatch.setattr(hosted, 'build_engine', lambda settings: 1 / 0)
 
 
 @pytest.fixture
@@ -259,9 +266,9 @@ def test_without_keys_the_pages_open_and_accounts_do_not(pages):
 
 
 @pytest.mark.parametrize('utc, awake', [
-    ('2026-12-26T21:29', True), ('2026-12-26T21:30', False), ('2026-12-26T23:29', False), ('2026-12-26T23:30', True),  # Sunday in India
+    ('2026-12-26T21:29', True), ('2026-12-26T21:30', False), ('2026-12-27T00:29', False), ('2026-12-27T00:30', True),  # Sunday in India
     ('2026-12-27T22:00', False), ('2026-12-28T22:00', True), ('2026-12-25T22:00', True), ('2026-12-27T12:00', True)])
-def test_it_only_sleeps_from_three_to_five_on_sunday_and_monday_in_india(utc, awake):
+def test_it_only_sleeps_from_three_to_six_on_sunday_and_monday_in_india(utc, awake):
     assert hosted.awake_at(datetime.fromisoformat(utc + ':00+00:00')) is awake
 
 
@@ -271,7 +278,7 @@ def test_every_month_leaves_free_hours_for_the_other_services():
     while at.year < 2031:
         used[at.year, at.month] += (hosted.awake_at(at) or hosted.awake_at(at - quarter)) / 4
         at += quarter
-    assert max(used.values()) <= 730
+    assert max(used.values()) <= 722
 
 
 def test_a_visit_goes_to_the_public_address_and_survives_a_failure(capsys):
@@ -315,16 +322,19 @@ def test_visits_repeat_only_when_switched_on(pages, monkeypatch):
 
 
 def test_it_starts_the_price_checks_itself_only_when_switched_on(pages, monkeypatch):
-    starts = []
-    monkeypatch.setattr(hosted, 'FIRST_RUN_AFTER', .01)
-    monkeypatch.setattr(hosted, 'RUN_EVERY', .01)
-    monkeypatch.setattr(hosted.Runs, 'start', lambda self: starts.append(1))
+    threads, starts, waits = [], [], []
+    monkeypatch.setattr(hosted, 'Thread', lambda target, args, daemon: SimpleNamespace(start=lambda: threads.append((target, args))))
     client(pages)
-    sleep(.2)
-    assert not starts
+    assert not threads
     app, _ = client(pages, TRACKER_RUNS='on')
-    assert wait_for(lambda: len(starts) >= 3)
-    app.app.state.stop_runs.set()
+    assert threads == [(hosted.run_by_itself, (app.app.state.runs, app.app.state.stop_runs))]
+
+    def wait(pause):  # The server stops after the third run.
+        waits.append(pause)
+        return len(waits) > 3
+    # Not in a thread: one that outlives this test would start a real run in the next ones.
+    hosted.run_by_itself(SimpleNamespace(start=lambda: starts.append(1)), SimpleNamespace(wait=wait))
+    assert len(starts) == 3 and waits == [60, 3600, 3600, 3600]
 
 
 def test_its_own_start_and_one_from_github_together_are_one_run(monkeypatch):
@@ -492,8 +502,8 @@ def test_nobody_can_fill_the_memory(monkeypatch):
 
 def test_visits_are_saved_when_the_server_stops_and_after_a_price_check(pages, monkeypatch):
     saved = []
-    monkeypatch.setattr(audience.Audience, 'save', lambda self, engine: saved.append(1))
     app, _ = client(pages)
+    monkeypatch.setattr(app.app.state.audience, 'save', lambda engine: saved.append(1))
     with TestClient(app):
         assert not saved
     assert saved == [1]

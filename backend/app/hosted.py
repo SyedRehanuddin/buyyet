@@ -83,7 +83,7 @@ SAME_AT_MOST = 1000  # Answers, so that nobody can fill the memory with them.
 VISIT_EVERY = 600  # Seconds. Render puts a free site to sleep after 15 minutes without a visit.
 VISIT_AGAIN = 60  # After a failed one
 INDIA = timezone(timedelta(hours=5, minutes=30))
-ASLEEP = range(3, 5)  # From 3 to 5 in the morning in India
+ASLEEP = range(3, 6)  # From 3 to 6 in the morning in India
 REST_DAYS = 6, 0  # Only on Sunday and Monday. That is the weekend in America, where it is afternoon then.
 FIRST_RUN_AFTER = 60  # Seconds. After an update the old server is gone by then.
 RUN_EVERY = 3600  # Seconds. Asking more often would keep the free database awake for nothing.
@@ -320,8 +320,8 @@ class StayAwake:
     """Visits the site's own public address, so people do not wait a minute for it to wake up.
 
     Render gives 750 free hours a month to all services of one account together, and stops every one of
-    them when they run out. A long month has 744. Sleeping 2 hours on two nights a week uses about 730 of them
-    and leaves about 20 for the others.
+    them when they run out. A long month has 744. Sleeping 3 hours on two nights a week uses about 722 of them.
+    The other 28 are for the old address, which every new version and every old link starts for a quarter of an hour.
     A sleeping site cannot visit itself, so in the morning a person, GitHub or another service has to wake it.
     One call is rarely enough: Render answers most calls to a sleeping site with a page of its own (502) and
     starts nothing, whoever calls. So whatever wakes it has to ask again and again until it is there.
