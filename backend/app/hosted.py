@@ -81,8 +81,10 @@ RUN_AT_MOST_EVERY = 600  # Seconds
 SAME_FOR = 120  # Seconds. How long an answer is kept for the same request.
 SAME_AT_MOST = 1000  # Answers, so that nobody can fill the memory with them.
 VISIT_EVERY = 600  # Seconds. Render puts a free site to sleep after 15 minutes without a visit.
+VISIT_AGAIN = 60  # After a failed one
 INDIA = timezone(timedelta(hours=5, minutes=30))
-ASLEEP = range(3, 6)  # From 3 to 6 in the morning in India
+ASLEEP = range(3, 5)  # From 3 to 5 in the morning in India
+REST_DAYS = 6, 0  # Only on Sunday and Monday. That is the weekend in America, where it is afternoon then.
 FIRST_RUN_AFTER = 60  # Seconds. After an update the old server is gone by then.
 RUN_EVERY = 3600  # Seconds. Asking more often would keep the free database awake for nothing.
 
@@ -310,15 +312,19 @@ def run_by_itself(runs, stop):
 
 
 def awake_at(now):
-    return now.astimezone(INDIA).hour not in ASLEEP
+    here = now.astimezone(INDIA)
+    return here.hour not in ASLEEP or here.weekday() not in REST_DAYS
 
 
 class StayAwake:
     """Visits the site's own public address, so people do not wait a minute for it to wake up.
 
     Render gives 750 free hours a month to all services of one account together, and stops every one of
-    them when they run out. Sleeping 3 hours a night uses about 650 and leaves about 100 for the others.
+    them when they run out. A long month has 744. Sleeping 2 hours on two nights a week uses about 730 of them
+    and leaves about 20 for the others.
     A sleeping site cannot visit itself, so in the morning a person, GitHub or another service has to wake it.
+    One call is rarely enough: Render answers most calls to a sleeping site with a page of its own (502) and
+    starts nothing, whoever calls. So whatever wakes it has to ask again and again until it is there.
     The visit does not use the database.
     """
     def __init__(self, origin, client=http_client, now=lambda: datetime.now(timezone.utc)):
@@ -329,17 +335,20 @@ class StayAwake:
             return False
         try:
             with self.client() as client:
-                return client.get(self.address).status_code == 200
+                answer = client.get(self.address).status_code
         except Exception as error:  # One failed visit must not end the loop.
-            print(f'The visit that keeps the site awake failed ({type(error).__name__}).', flush=True)
-            return False
+            answer = type(error).__name__
+        if answer != 200:
+            print(f'The visit that keeps the site awake failed ({answer}).', flush=True)
+        return answer == 200
 
     def start(self):
         Thread(target=self._loop, daemon=True).start()
 
     def _loop(self):
-        while not self.stop.wait(VISIT_EVERY):
-            self.visit()
+        pause = VISIT_EVERY
+        while not self.stop.wait(pause):
+            pause = VISIT_EVERY if self.visit() else VISIT_AGAIN
 
 
 def switch_bot(environ, origin, key, client=http_client, wait=sleep, chats=tuple):

@@ -1,8 +1,9 @@
 """Whole days of the tracker on a clock of its own. See pretend.py.
 
 The site lives as it does online: it looks for due products a minute after its start and then every hour, GitHub asks as well,
-and it rests from 3 to 6 at night. Prices move, people come and go, services fail. In the end every message is compared
-with the prices of the pretend shops: none may be missing, wrong, late or twice.
+and it rests from 3 to 5 on two nights a week, or longer when the first calls in the morning are lost. Prices move, people come
+and go, services fail. In the end every message is compared with the prices of the pretend shops: none may be missing, wrong, late
+or twice.
 """
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -21,6 +22,7 @@ from backend.app.auth.models import AuthSession, PasswordCredential
 from backend.app.auth.security import hash_password, token_digest
 from backend.app.browser.config import BrowserSettings
 from backend.app.database.models import User
+from backend.app.hosted import awake_at
 from backend.app.main import create_app
 from backend.app.tracker import limits, shops, showcase
 from backend.app.tracker.checker import Checker
@@ -118,13 +120,12 @@ class Town:
         end = self.clock.now + timedelta(days=days, hours=hours)
         while True:
             here = self.clock.here
-            morning = here.replace(hour=6, minute=0, second=20, microsecond=0)
             night = here.replace(hour=3, minute=10, second=0, microsecond=0)
             soon = []
             if self.awake:
                 soon += [(self.next_run, 'run'), (night if night > here else night + timedelta(days=1), 'sleep')]
             else:
-                soon.append((morning if morning > here else morning + timedelta(days=1), 'wake'))
+                soon.append((self.morning, 'wake'))
             soon.append((self.next_timer(), 'timer'))
             if self.plans:
                 soon.append((min(at for at, _ in self.plans), 'plan'))
@@ -136,10 +137,12 @@ class Town:
                 self.next_run += HOUR
                 self.start()
             elif what == 'sleep':
-                self.awake = False
+                if not awake_at(at):  # Only on some nights
+                    self.awake = False
+                    self.morning = at.replace(hour=5, minute=0, second=20) + timedelta(minutes=self.chance.choice([0, 2, 5, 15, 60]))
             elif what == 'wake':
                 self.wake()
-            elif what == 'timer':  # GitHub. It never asks at night, see price-checks.yml.
+            elif what == 'timer':  # GitHub. It never asks while the site rests, see price-checks.yml.
                 self.timer = at
                 if self.awake:
                     self.start()
@@ -385,7 +388,7 @@ def test_three_days_bring_every_message_once_and_no_wrong_one(town, seed):
         if any(watch['code'] == thing.code and watch['events'][-1][1] != 'removed' for watch in town.watches.values()):
             assert max(gaps(town, thing.code)) < 9.2, (thing.code, gaps(town, thing.code))  # Six hours, and the rest at night.
     assert max(used_a_day(town, BRIGHT).values()) <= limits.BRIGHTDATA_PER_DAY
-    assert all(at.astimezone(INDIA).hour not in (4, 5) for at, _ in town.runs)
+    assert all(awake_at(at) or at.astimezone(INDIA).hour == 3 for at, _ in town.runs)
 
 
 def settle_in(town, *, each=5, target=(.75, 1), pin=None):

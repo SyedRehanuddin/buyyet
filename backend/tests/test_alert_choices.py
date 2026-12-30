@@ -72,7 +72,8 @@ def item(price, available=True, checked=NOW):
     return N(price=price and D(price), available=available, checked_at=checked)
 
 
-def test_the_summary_says_only_what_the_prices_show():
+def test_the_summary_says_only_what_the_prices_show(monkeypatch):
+    monkeypatch.setattr(cards, 'utc_now', lambda: NOW)  # Dates from long ago also name the year.
     week = days(*[100] * 6, 80, 95)[1:]
     assert choices.week_line(item(90), D(85), week, NOW) == '₹90, down ₹10 this week. It was ₹80 at its lowest. ₹5 above your target.'
     assert choices.week_line(item(100), None, days(100, 100), NOW) == '₹100, no change since Friday.'

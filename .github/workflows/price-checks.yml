@@ -4,7 +4,7 @@
 name: Price checks
 on:
   schedule:
-    # From 6:07 in the morning in India until 0:07 at night. Between 3 and 6 the free site rests on purpose (backend/app/hosted.py).
+    # From 6:07 in the morning in India until 0:07 at night. On Sunday and Monday the free site rests from 3 to 5 (backend/app/hosted.py).
     - cron: '37 0-18/3 * * *'
   workflow_dispatch:
 permissions: {}
@@ -20,10 +20,10 @@ jobs:
         env:
           RUN: https://buyyet.onrender.com/api/tracker/run
         run: |
-          hour=$(TZ=Asia/Kolkata date +%H)
+          now=$(TZ=Asia/Kolkata date +%u%H)  # 703 is Sunday, 3 in the morning.
           # GitHub can start a run hours late. Then it must not wake the site from its rest.
-          if [ "$GITHUB_EVENT_NAME" = schedule ] && [[ "$hour" =~ 0[345] ]]; then echo 'The site rests until 6. The next run asks again.'; exit 0; fi
-          # The free site sleeps when nobody visits and needs about a minute to wake up.
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [[ "$now" =~ ^[17]0[34] ]]; then echo 'The site rests until 5. The next run asks again.'; exit 0; fi
+          # The free site sleeps when nobody visits. Render drops most calls to it then, so it is asked until it is awake.
           curl -fsS --retry 16 --retry-delay 15 --retry-all-errors --max-time 100 -X POST "$RUN"
           for _ in $(seq 60); do
             answer=$(curl -fsS --retry 3 --max-time 60 "$RUN")
@@ -37,6 +37,6 @@ jobs:
           # Some products can fail while the others work. GitHub mails about every red run, so for that only the one around noon
           # turns red, and one started by hand.
           stuck=$(sed -n 's/.*"stuck":\([1-9][0-9]*\).*/\1/p' <<< "$answer")
-          if [ -n "$stuck" ] && { [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || [[ "$hour" =~ 1[234] ]]; }; then
+          if [ -n "$stuck" ] && { [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || [[ "$now" =~ 1[234]$ ]]; }; then
             echo "::error::Products without a price from Bright Data for over a day: $stuck. The log on Render names them."; exit 1
           fi

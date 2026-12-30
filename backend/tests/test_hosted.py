@@ -1,4 +1,5 @@
 """The public front door, tested without a database or the internet."""
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import hashlib, base64, re
 from datetime import datetime, timedelta, timezone
@@ -257,12 +258,23 @@ def test_without_keys_the_pages_open_and_accounts_do_not(pages):
             hosted.create({**site, **half}, pages)
 
 
-@pytest.mark.parametrize('utc, awake', [('21:29', True), ('21:30', False), ('00:29', False), ('00:30', True), ('12:00', True)])
-def test_it_only_sleeps_from_three_to_six_in_india(utc, awake):
-    assert hosted.awake_at(datetime.fromisoformat(f'2026-12-24T{utc}:00+00:00')) is awake
+@pytest.mark.parametrize('utc, awake', [
+    ('2026-12-26T21:29', True), ('2026-12-26T21:30', False), ('2026-12-26T23:29', False), ('2026-12-26T23:30', True),  # Sunday in India
+    ('2026-12-27T22:00', False), ('2026-12-28T22:00', True), ('2026-12-25T22:00', True), ('2026-12-27T12:00', True)])
+def test_it_only_sleeps_from_three_to_five_on_sunday_and_monday_in_india(utc, awake):
+    assert hosted.awake_at(datetime.fromisoformat(utc + ':00+00:00')) is awake
 
 
-def test_a_visit_goes_to_the_public_address_and_survives_a_failure():
+def test_every_month_leaves_free_hours_for_the_other_services():
+    """Render gives 750 a month to all of them together. The site falls asleep 15 minutes after its last visit."""
+    quarter, at, used = timedelta(minutes=15), datetime(2027, 1, 1, tzinfo=timezone.utc), Counter()
+    while at.year < 2031:
+        used[at.year, at.month] += (hosted.awake_at(at) or hosted.awake_at(at - quarter)) / 4
+        at += quarter
+    assert max(used.values()) <= 730
+
+
+def test_a_visit_goes_to_the_public_address_and_survives_a_failure(capsys):
     seen, noon = [], lambda: datetime(2026, 12, 24, 12, tzinfo=timezone.utc)
 
     class Client:
@@ -272,18 +284,28 @@ def test_a_visit_goes_to_the_public_address_and_survives_a_failure():
             seen.append(address)
             if len(seen) == 2:
                 raise OSError
-            return type('Answer', (), {'status_code': 200})
+            return type('Answer', (), {'status_code': 502 if len(seen) == 3 else 200})
 
     keeper = hosted.StayAwake(SITE + '/', Client, noon)
-    assert [keeper.visit(), keeper.visit(), keeper.visit()] == [True, False, True]
-    assert set(seen) == {SITE + '/health'}
-    asleep = hosted.StayAwake(SITE, Client, lambda: datetime(2026, 12, 24, 22, tzinfo=timezone.utc))
-    assert asleep.visit() is False and len(seen) == 3
+    assert [keeper.visit() for _ in range(4)] == [True, False, False, True]
+    assert set(seen) == {SITE + '/health'} and re.findall(r'failed \((\w+)\)', capsys.readouterr().out) == ['OSError', '502']
+    asleep = hosted.StayAwake(SITE, Client, lambda: datetime(2026, 12, 26, 22, tzinfo=timezone.utc))
+    assert asleep.visit() is False and len(seen) == 4
+
+
+def test_a_failed_visit_is_repeated_before_the_site_falls_asleep(monkeypatch):
+    waits, results, often, soon = [], iter([True, False, False, True]), hosted.VISIT_EVERY, hosted.VISIT_AGAIN
+    keeper = hosted.StayAwake(SITE)
+    monkeypatch.setattr(keeper, 'visit', lambda: next(results))
+    monkeypatch.setattr(keeper.stop, 'wait', lambda seconds: waits.append(seconds) or len(waits) > 4)
+    keeper._loop()
+    assert waits == [often, often, soon, soon, often] and often + 4 * soon < 15 * 60
 
 
 def test_visits_repeat_only_when_switched_on(pages, monkeypatch):
     visits = []
     monkeypatch.setattr(hosted, 'VISIT_EVERY', .01)
+    monkeypatch.setattr(hosted, 'VISIT_AGAIN', .01)
     monkeypatch.setattr(hosted.StayAwake, 'visit', lambda self: visits.append(self.stop) or len(visits) > 2 and self.stop.set())
     client(pages)
     sleep(.2)

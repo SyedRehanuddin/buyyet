@@ -881,7 +881,7 @@ def test_a_price_at_the_pin_that_nobody_saw_again_is_forgotten(nearly, monkeypat
     nearly.internet.pin_price = 990
     nearly.run()
     assert on_the_list(nearly)['pin_price']['price'] == '990.00'
-    monkeypatch.setattr(limits, 'SCRAPEDO_PER_USER', 1)  # Nobody can look any more.
+    monkeypatch.setattr(limits, 'SCRAPEDO_PER_USER', 0)  # Nobody can look any more, not in a new month either.
     monkeypatch.setattr(limits, 'utc_now', lambda: utc_now() + timedelta(days=4))
     nearly.run()
     assert on_the_list(nearly)['pin_price'] is None and len(texts(nearly)) == 1
