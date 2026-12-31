@@ -219,15 +219,13 @@ test('member: signing out from any page takes two presses', async ({ page, baseU
   expect(state.calls).toEqual([]);
   await open.press('Enter');
   await page.keyboard.press('Tab');
-  await expect(page.locator('.account-settings')).toBeFocused();
-  await page.keyboard.press('Tab');
   await expect(out).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Sign in', level: 1 })).toBeVisible();
   await expect(page.getByText('You have signed out.')).toBeVisible();
   expect(state.calls).toHaveLength(1);
 });
-for (const width of [320, 360, 1440]) test(`member: Settings and Sign out are easy to find in the account menu, ${width} wide`, async ({ page, baseURL }) => {
+for (const width of [320, 350, 351, 360, 768, 1440]) test(`member: Settings stands in the header or in the account menu, never in both, ${width} wide`, async ({ page, baseURL }) => {
   await page.setViewportSize({ width, height: 700 });
   await account(page, baseURL!);
   await page.goto(secure + '/#/updates');
@@ -235,7 +233,11 @@ for (const width of [320, 360, 1440]) test(`member: Settings and Sign out are ea
   await expect(page.locator('.top-settings')).toBeVisible({ visible: width > 350 });
   await expect(page.getByLabel('Main').getByRole('link', { name: 'My products' })).toBeVisible();
   await page.getByRole('button', { name: 'Your account' }).click();
-  await page.locator('.account-menu').getByRole('link', { name: 'Settings' }).click();
+  const settings = page.getByLabel('Main').getByRole('link', { name: 'Settings' });
+  await expect(settings).toHaveCount(1);
+  await expect(page.locator('.account-menu').getByRole('link', { name: 'Settings' })).toBeVisible({ visible: width <= 350 });
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/account-${width}.png` });
+  await settings.click();
   await expect(page.locator('.account-menu')).toBeHidden();
   await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
   await page.getByRole('button', { name: 'Your account' }).click();
@@ -249,6 +251,8 @@ test('member: a failed sign-out says so', async ({ page, baseURL }) => {
   for (const hash of ['/#/products', '/#/home', '/#/demo']) {
     await page.goto('about:blank'); await page.goto(secure + hash);
     await page.getByRole('button', { name: 'Your account' }).click();
+    // The demo has its own header, without Settings.
+    await expect(page.locator('.account-settings')).toBeVisible({ visible: hash === '/#/demo' });
     await page.getByRole('button', { name: 'Sign out', exact: true }).click();
     await expect(page.getByText('this may or may not have worked')).toBeVisible();
     await page.getByRole('button', { name: 'Try again' }).click();

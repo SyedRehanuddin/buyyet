@@ -59,7 +59,7 @@ b, strong { font-weight: 700; }
 .account { position: relative; align-self: center; margin-left: -8px; } .account-open { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 2px solid transparent; border-radius: 50%; background: none; color: #fff; } .account-open[aria-expanded='true'] { border-color: #fff; }
 .account-menu { position: absolute; right: 0; top: calc(100% + 18px); z-index: 3; width: max-content; min-width: 230px; max-width: min(340px, calc(100vw - 2 * var(--side))); padding: 18px; border: 2px solid var(--ink); border-radius: 14px; background: #fbf6ea; color: var(--ink); box-shadow: 0 18px 40px rgb(0 0 0 / .35); font-size: 1rem; font-weight: 400; line-height: 1.4; }
 .account-menu[hidden] { display: none; } .account-menu p { font-size: .889rem; } .account-menu strong { display: block; font-size: 1rem; overflow-wrap: anywhere; } .account-menu > * + * { margin-top: 12px; }
-/* A light card, so it stands out on a dark page too. Settings is what people look for in it, so that is the strong button. */
+/* A light card, so it stands out on a dark page too. Where it has Settings, that is what people look for, so that is the strong button. */
 .top .account-menu .button { width: 100%; min-height: 48px; border-color: var(--ink); background: var(--ink); color: #fff; } .top .account-menu .button-line { background: none; color: var(--ink); }
 .top .account-menu .account-settings { justify-content: flex-start; gap: 14px; min-height: 62px; margin-top: 16px; padding-inline: 16px; text-align: left; line-height: 1.25; } .account-settings svg { flex: none; } .account-settings :is(b, small) { display: block; } .account-settings small { font-size: .833rem; font-weight: 500; color: #d8cfb9; }
 .top-products { display: none; }
@@ -512,9 +512,11 @@ label { font-weight: 600; }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .28s; }
 ::view-transition-group(*) { animation-duration: .42s; animation-timing-function: cubic-bezier(.3, .1, .2, 1); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
-/* A narrow phone says "Products", so that Settings has room in the header. Only the smallest ones have it in the account menu alone. */
+/* A narrow phone says "Products", so that Settings has room in the header. Only the smallest ones have it in the account menu instead. */
 @media (max-width: 350px) { .top .button.top-narrow:not(.top-always) { display: none; } .top.top-member .button.top-always { padding-inline: 7px; } }
 @media (max-width: 380px) { .top.top-member { gap: 10px; font-size: .944rem; } .top.top-member nav { gap: 0 11px; } .top-products { display: inline; } .top .account { margin-left: 0; }
   .top-my, .room { display: none; }
   .button { padding-inline: 20px; } .sort .choices button { padding-inline: 6px; font-size: .889rem; } .plain-head > .choices button { padding-inline: 9px; } .add label { font-size: .944rem; } .strip-target::before { width: 14px; margin-right: 6px; } }
 @media (max-width: 350px) { .top nav a.top-settings.top-settings { display: none; } .account-open[data-current] { border-color: var(--wait); } }
+/* Settings stands in one place: the menu leaves it out where the header shows it. */
+@media not all and (max-width: 350px) { .top-settings ~ .account .account-settings { display: none; } }

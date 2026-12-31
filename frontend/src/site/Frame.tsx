@@ -18,7 +18,7 @@ export function useMember() {
   if (status !== 'checking') return known;
   try { return localStorage.getItem(HINT) === '1'; } catch { return false; }
 }
-/** Two presses, so nobody signs out by accident. Settings comes first, for the pages and the smallest phones whose header has no room for it. */
+/** Two presses, so nobody signs out by accident. Settings comes first, but only on the pages and the smallest phones whose header does not show it. */
 export function Account({ wide = false, current = false }: { /** Only where there is room for it. */ wide?: boolean; current?: boolean }) {
   const auth = useAuth(), [open, setOpen] = useState(false), [failed, setFailed] = useState(false), id = useId(), box = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null);
   useEffect(() => {

@@ -55,6 +55,13 @@ test('a stopped link says so, and a sleeping site can be asked again', async ({ 
   await page.goto(`${secure}/p/short`);
   await expect(page.locator('h1')).toHaveText('This link no longer works.');
 });
+test('the account menu under a public link leads to Settings, which its header does not show', async ({ page, baseURL }) => {
+  await site(page, baseURL!, { member: true });
+  await page.goto(`${secure}/p/${code}`);
+  await page.getByRole('button', { name: 'Your account' }).click();
+  await expect(page.getByLabel('Main').getByRole('link', { name: 'Settings' })).toHaveCount(1);
+  await expect(page.locator('.account-settings')).toBeVisible();
+});
 test('the owner makes a link, copies it and stops it', async ({ page, baseURL, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const state = await site(page, baseURL!, { member: true });
