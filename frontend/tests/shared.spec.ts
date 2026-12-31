@@ -76,6 +76,24 @@ test('the demo offers no public link', async ({ page, baseURL }) => {
   await expect(page.getByRole('heading', { name: 'Your settings' })).toBeVisible();
   await expect(page.getByText('Public page')).toHaveCount(0);
 });
+test('home: a sold-out product stays in the row and says so, and the page opens with one on sale', async ({ page, baseURL }) => {
+  await site(page, baseURL!);
+  const now = Date.now(), entry = (asin: string, price: string, available: boolean) => ({ product: { asin, name: asin, image_url: null, cutout: null, price, list_price: null, available, rating: null, ratings_count: null, checked_at: new Date(now).toISOString(), lowest: price, highest: price, shops: [] },
+    points: [4, 0].map(days => ({ checked_at: new Date(now - days * 86_400_000).toISOString(), price: available || days ? price : null, available: available || days > 0 })), details });
+  await page.route(secure + '/api/tracker/demo', route => route.fulfill({ json: [entry('B09XS7JWHH', '22490.00', false), entry('B0DHSBBV6R', '1924.00', true), entry('B000GAYQJ0', '1894.00', false), entry('B0CX5B4N1N', '3499.00', true), entry('B0G2GMN6Y6', '1599.00', true)] }));
+  for (const width of [1440, 360]) {
+    await page.setViewportSize({ width, height: 800 }); await page.goto('about:blank'); await page.goto(secure + '/');
+    const picks = page.locator('.hero-pick button'), words = page.locator('.hero-answer .answer');
+    await expect(picks.getByText('Sold out')).toHaveCount(2); await expect(picks).toHaveCount(5);
+    await expect(picks.nth(1)).toHaveAttribute('aria-pressed', 'true'); await expect(words).toHaveText('Not yet.');
+    await page.getByRole('button', { name: 'Sony WH-1000XM5, sold out' }).click();
+    await expect(words).toHaveText('Sold out.'); await expect(page.getByRole('slider')).toHaveCount(0);
+    await expect(page.locator('.hero-hint')).toHaveText('It last cost ₹22,490. We message you when it is back in stock.');
+    await expect(page.locator('.hero-pick > span')).toContainText('It was sold out when we looked on');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    await picks.nth(3).click(); await expect(page.getByRole('slider')).toBeVisible();
+  }
+});
 test('the demo with real prices: another version leads to an account and shows no error', async ({ page, baseURL }) => {
   await site(page, baseURL!);
   const days = [5, 0].map(ago => ({ ...points[1], checked_at: new Date(Date.now() - ago * 86_400_000).toISOString() }));

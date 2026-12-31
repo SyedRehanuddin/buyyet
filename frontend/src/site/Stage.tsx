@@ -39,13 +39,13 @@ const Next = ({ below }: { below: boolean }) => <><span className="stage-next" a
 const FirstDates = ({ begin }: { begin: number }) => <><span>First price saved on {day(begin)}.<span className="stage-small"> The line starts with the next one.</span></span><span>Next checks</span></>;
 
 /** The same line on pages where nothing can be changed. */
-export function Trace({ points }: { points: Point[] }) {
+export function Trace({ points, name }: { points: Point[]; /** On the home page, where the history is an example. */ name?: string }) {
   const known = points.filter(point => point.price !== null);
   if (!known.length) return null;
   const last = known.at(-1)!.price!, { path, open, end, busy, low, high, begin, span } = track(points, last, null), first = points.length < 2;
   const dates = [day(begin), day(begin + span / 2), day(begin + span)];
   return <div className={'stage' + (first ? ' stage-first stage-still' : '')} style={{ '--today': (high - last) / (high - low) * 100 } as CSSProperties}>
-    <div className="stage-box">{!first && <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden><Line path={path} busy={busy} /></svg>}{first && <Next below={false} />}{open ? <span className="stage-dot" aria-hidden /> : <span className="stage-end" style={{ '--end': end / 1000 } as CSSProperties} aria-hidden />}</div>
+    <div className="stage-box">{!first && <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" {...name ? { role: 'img', 'aria-label': `Example price history of ${name}, from ${dates[0]} to ${dates[2]}. The last price is ${inr(last)}, and then it is sold out.` } : { 'aria-hidden': true }}><Line path={path} busy={busy} /></svg>}{first && <Next below={false} />}{open ? <span className="stage-dot" aria-hidden /> : <span className="stage-end" style={{ '--end': end / 1000 } as CSSProperties} aria-hidden />}</div>
     <div className="stage-dates">{first ? <FirstDates begin={begin} /> : <><span>{dates[0]}</span>{new Set(dates).size > 2 && <span>{dates[1]}</span>}<span>{open ? 'Today' : 'Sold out'}</span></>}</div>
   </div>;
 }

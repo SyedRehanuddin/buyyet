@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { answer, atPin, byCloseness, day, inr, lift, moment, readAmount, ruler, shortName, tidy, summary, when } from '../src/site/answer';
 import { boughtOn } from '../src/site/bought-words';
-import { demoDate, demoHistory, demoProducts, enoughForDemo, exampleHistory, homeProducts, liveDemo, sampleTarget } from '../src/site/demo-data';
+import { demoDate, demoHistory, demoProducts, enoughForDemo, exampleHistory, homeProducts, liveDemo, onSale, sampleTarget } from '../src/site/demo-data';
 import { readDemo } from '../src/site/source';
 import { distance, movement, sorted } from '../src/site/list';
 import { sparkLine } from '../src/site/Spark';
@@ -158,8 +158,21 @@ describe('demo and addresses', () => {
   });
   it('opens the home page with real prices of these days, or with the built-in ones and their date', () => {
     const now = new Date().toISOString(), real = demoProducts.map(item => ({ ...item, sample: undefined, checked_at: now }));
-    expect(homeProducts([{ ...real[0], price: null }, { ...real[1], available: false }, real[2], { ...real[3], checked_at: new Date(Date.now() - 40 * 3_600_000).toISOString() }, { ...real[4], id: 'b0unknown1' }]).map(item => item.id)).toEqual(['watch']);
+    expect(homeProducts([{ ...real[0], price: null }, { ...real[1], available: false }, real[2], { ...real[3], checked_at: new Date(Date.now() - 40 * 3_600_000).toISOString() }, { ...real[4], id: 'b0unknown1' }]).map(item => item.id)).toEqual(['lego', 'watch']);
     expect(homeProducts([{ ...real[0], price: null }])).toEqual(homeProducts()); expect(homeProducts()[0].checked_at).toBe('2026-12-24T16:45:00Z'); expect(demoDate).toBe('24 December 2026');
+  });
+  it('opens with a yellow answer, whatever the prices are and whatever is sold out', () => {
+    const now = new Date().toISOString(), points = [{ checked_at: now, price: 1, available: true }];
+    const found = (prices: number[], gone: number) => liveDemo(demoProducts.map((item, index) => ({ product: { ...item, sample: undefined, checked_at: now, price: prices[index], available: !(gone & 1 << index) }, points, lines: [], details: {} as never })));
+    for (const prices of [[23499, 1924, 1894, 3299, 1599], [22490, 1924, 1894, 3499, 1599], [9999, 499, 61, 10_250, 60_123]]) for (let gone = 0; gone < 31; gone++) {
+      const home = homeProducts(found(prices, gone).map(entry => entry.product)), first = home.find(onSale)!;
+      expect(home.map(item => item.id)).toEqual(demoProducts.map(item => item.id));
+      expect(answer(first).words, `${prices} ${gone}`).toBe('Not yet.');
+      expect(home.filter(item => answer(item).words === 'Sold out.')).toHaveLength([0, 1, 2, 3, 4].filter(index => gone & 1 << index).length);
+    }
+    expect(homeProducts(found([1, 2, 3, 4, 5], 31).map(entry => entry.product))).toEqual(homeProducts());
+    const gone = exampleHistory({ ...demoProducts[1], available: false, checked_at: now });
+    expect(gone.at(-1)).toEqual({ checked_at: now, price: null, available: false }); expect(gone.filter(point => point.price === null)).toHaveLength(20);
   });
   it('ends an example history with the price and at the time of the product', () => {
     const at = new Date(Date.now() - 3_600_000).toISOString();

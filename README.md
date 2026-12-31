@@ -12,7 +12,7 @@ It is a full-stack application with a React and TypeScript frontend, a FastAPI b
 ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![React 19](https://img.shields.io/badge/React-19-20232A?logo=react)
 
-![Home page asking whether to buy the headphones today, with the answer "Not yet"](docs/images/home.png)
+![Home page asking whether to buy the headphones, with the answer "Not yet"](docs/images/home.png)
 
 The answer and the page colour change as the price approaches the target. The target is set by dragging a line on the price graph.
 

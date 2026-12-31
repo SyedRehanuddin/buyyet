@@ -13,7 +13,7 @@ const NEAR = 0.05, FAR = 0.3, OLD = 36 * 3_600_000;
 /** Checks fail or have stopped and the last good one was a while ago, so its price is no reason to buy or to wait. The server says the same in the chat (cards.py). */
 export const outdated = ({ sample, checked_at }: Pick<Priced, 'sample' | 'checked_at'>) => !sample && checked_at !== null && Date.now() - Date.parse(checked_at) > OLD;
 /** What the last price is called: today's, unless it is too old for that or nobody can pay it now. */
-export const when = (product: Pick<Priced, 'sample' | 'checked_at' | 'available'>) => product.sample || outdated(product) ? 'on ' + day(product.checked_at!) : product.available === false ? 'last price' : 'today';
+export const when = (product: Pick<Priced, 'sample' | 'checked_at' | 'available'>) => product.sample && product.available !== false || outdated(product) ? 'on ' + day(product.checked_at!) : product.available === false ? 'last price' : 'today';
 /** The price that the last message named for this person's own PIN code, with its date. */
 export function atPin({ pin, pin_price, target, shops }: Pick<Priced, 'pin' | 'pin_price' | 'target' | 'shops'>): string {
   if (!pin_price) return '';

@@ -54,17 +54,19 @@ export function demoLines(id: string): Line[] {
   const sample = samples.find(item => item.product.id === id);
   return sample?.there ? [{ asin: sample.product.asin, points: pointsFrom(sample.steps) }, { asin: sample.there.shop.asin, points: pointsFrom(sample.there.steps) }] : [];
 }
-/** The example history of the home page. It ends with the price and at the time of the product, so its dates never grow old. */
-export function exampleHistory({ id, price, checked_at }: Pick<Product, 'id' | 'price' | 'checked_at'>): Point[] {
+/** Whether it has a price of these days that somebody can pay. */
+export const onSale = (product: Product) => product.price !== null && product.available !== false && !outdated(product);
+/** The example history of the home page. It ends with the price and at the time of the product, so its dates never grow old. A sold-out one has no price in its last five days. */
+export function exampleHistory({ id, price, checked_at, available }: Pick<Product, 'id' | 'price' | 'checked_at' | 'available'>): Point[] {
   const points = demoHistory(id), last = points.at(-1)!.price, turn = points.map(point => point.price !== last).lastIndexOf(true), later = Date.parse(checked_at!) - Date.parse(checked);
-  return points.map((point, index) => ({ ...point, checked_at: new Date(Date.parse(point.checked_at) + later).toISOString(), price: index > turn ? price : point.price }));
+  return points.map((point, index) => ({ ...point, checked_at: new Date(Date.parse(point.checked_at) + later).toISOString(), ...(available === false && index >= points.length - 5 * 4 ? { price: null, available: false } : { price: index > turn ? price : point.price }) }));
 }
 /** What the opening of the home page shows: the products of the demo with the same prices and targets, each with an example history.
-    One without a price of these days is left out. `real` is empty while there is nothing real to show. */
+    A sold-out one stays and says so. One without a price, or with an old one, is left out. `real` is empty while there is nothing real to show. */
 export function homeProducts(real: Product[] = []): Product[] {
-  const now = real.filter(product => samples.some(sample => sample.product.id === product.id) && product.price !== null && product.available !== false && product.target !== null && !outdated(product));
-  return (now.length ? now : demoProducts).map(product => {
-    const prices = exampleHistory(product).map(point => point.price!);
+  const now = real.filter(product => samples.some(sample => sample.product.id === product.id) && product.price !== null && product.target !== null && !outdated(product));
+  return (now.some(onSale) ? now : demoProducts).map(product => {
+    const prices = exampleHistory(product).flatMap(point => point.price ?? []);
     return { ...product, image_url: demoProducts.find(item => item.id === product.id)!.image_url, lowest: Math.min(...prices), highest: Math.max(...prices), sample: true };
   });
 }
@@ -72,11 +74,13 @@ export function homeProducts(real: Product[] = []): Product[] {
 /** Real demo products from the server, with the short names, addresses and example targets of the demo. */
 export function liveDemo(found: Shared[]): Shared[] {
   const known = found.map(({ product }) => samples.find(sample => codesOf(product).includes(sample.product.asin))), planned = known.map(sample => sample?.shows ?? 'wait'), shows = [...planned];
-  const sold = found.map(({ product }) => product.price !== null && product.available !== false), count = (tone: Shown) => shows.filter((name, index) => sold[index] && name === tone).length;
+  const sold = found.map(({ product }) => onSale(product)), first = sold.indexOf(true), count = (tone: Shown) => shows.filter((name, index) => sold[index] && name === tone).length;
+  // The home page opens with the first one on sale. That one is always yellow, whatever it costs and whatever is sold out.
+  if (first >= 0) shows[first] = 'wait';
   // When the only green one is sold out, another product turns green. So all three colours stay while three products are on sale.
   for (const tone of ['buy', 'near', 'wait'] as const) {
     if (count(tone)) continue;
-    const spare = shows.findIndex((name, index) => sold[index] && count(name) > 1);
+    const spare = shows.findIndex((name, index) => index !== first && sold[index] && count(name) > 1);
     if (spare >= 0) shows[spare] = tone;
   }
   return found.map((entry, index) => {

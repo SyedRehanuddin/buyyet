@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { answer, day as dayOf, fullDay, inr, lift, outdated, type Tone } from './answer';
-import { demoDate, demoHistory, demoLines, demoProducts, enoughForDemo, exampleHistory, homeProducts } from './demo-data';
+import { demoDate, demoHistory, demoLines, demoProducts, enoughForDemo, exampleHistory, homeProducts, onSale } from './demo-data';
 import { Footer, Header, useMember } from './Frame';
 import { AnswerWords, Field, lean, Photo } from './parts';
 import { PriceGraph } from './PriceGraph';
 import { askDemo } from './source';
-import { Stage } from './Stage';
+import { Stage, Trace } from './Stage';
 import type { Product, Shared } from '../lib/tracker';
 import { Strips } from './Strips';
 
@@ -32,7 +32,7 @@ function Message({ product, price, target, pin }: { product: Product; price: num
 export function Home() {
   const member = useMember();
   // The prices that the tracker reads for the demo. While there are none, or no answer, the built-in ones of one day are shown with their date.
-  const [real, setReal] = useState<Shared[]>([]), [first, setFirst] = useState(homeProducts), [aims, setAims] = useState<Record<string, number>>({}), [chosen, setChosen] = useState(first[0].id), [touched, setTouched] = useState(false), [pin, setPin] = useState('110001'), used = useRef(false);
+  const [real, setReal] = useState<Shared[]>([]), [first, setFirst] = useState(homeProducts), [aims, setAims] = useState<Record<string, number>>({}), [chosen, setChosen] = useState(''), [touched, setTouched] = useState(false), [pin, setPin] = useState('110001'), used = useRef(false);
   useEffect(() => {
     let left = false;
     void askDemo().then(found => {
@@ -43,7 +43,7 @@ export function Home() {
     });
     return () => { left = true; };
   }, []);
-  const saved = first.find(item => item.id === chosen) ?? first[0], product = { ...saved, target: aims[saved.id] ?? saved.target }, now = answer(product), fresh = !outdated({ checked_at: saved.checked_at });
+  const saved = first.find(item => item.id === chosen) ?? first.find(onSale) ?? first[0], gone = saved.available === false, product = { ...saved, target: aims[saved.id] ?? saved.target }, now = answer(product), fresh = !outdated({ checked_at: saved.checked_at });
   const history = useMemo(() => exampleHistory(saved), [saved]);
   const aim = (target: number) => { used.current = true; setTouched(true); setAims(old => ({ ...old, [saved.id]: target })); };
   // The list is the one of the demo, so that a product has the same price and target in both places.
@@ -55,11 +55,11 @@ export function Home() {
         <div className="hero-title"><h1 id="home-title">Price alerts for Amazon.in and Flipkart. <span>Free for five products.</span></h1><p className="hero-question">Should you buy the {product.name}?</p></div>
         <p className="hero-answer" aria-live="polite"><AnswerWords product={product} /></p>
         <div className="hero-photo" data-answer={now.tone} style={{ transform: lift(product) }} {...lean}><Photo key={product.id} product={product} morph={false} />{now.tone === 'buy' && <p className="ping"><strong>Your price is here</strong><span>{product.name}</span><span>Price: {inr(product.price!)}</span></p>}</div>
-        <p className="hero-hint">{now.tone === 'buy' ? now.detail : <><span>{fresh ? `It costs ${inr(product.price!)}.` : `It cost ${inr(product.price!)} on ${dayOf(product.checked_at!)}.`}</span> <span>Your target is {inr(product.target!)}.</span></>}</p>
+        <p className="hero-hint">{gone ? <><span>It last cost {inr(product.price!)}.</span> <span>We message you when it is back in stock.</span></> : now.tone === 'buy' ? now.detail : <><span>{fresh ? `It costs ${inr(product.price!)}.` : `It cost ${inr(product.price!)} on ${dayOf(product.checked_at!)}.`}</span> <span>Your target is {inr(product.target!)}.</span></>}</p>
         <p className="hero-near">{touched && now.detail}</p>
-        <div className="hero-stage"><Stage key={product.id} product={product} saved={saved.target} points={history} onTarget={aim} sample hint={touched ? undefined : now.tone === 'buy' ? 'Drag it down' : 'Drag it up'} /></div>
+        <div className="hero-stage">{gone ? <Trace key={product.id} points={history} name={product.name!} /> : <Stage key={product.id} product={product} saved={saved.target} points={history} onTarget={aim} sample hint={touched ? undefined : now.tone === 'buy' ? 'Drag it down' : 'Drag it up'} />}</div>
         <div className="hero-offer"><p>Paste a link and name your price. We message you on Telegram or by email when it gets there.</p><div className="actions">{member ? <a className="button" href="#/products">Open my products</a> : <><a className="button" href="#/demo">Try the demo</a><a className="button button-line" href="#/register">Create account</a></>}</div></div>
-        <div className="hero-pick" role="group" aria-label="Choose a product">{first.map(item => <button key={item.id} type="button" aria-pressed={item.id === saved.id} aria-label={item.name!} onClick={() => { used.current = true; setChosen(item.id); setTouched(false); }}><Photo product={item} morph={false} /></button>)}<span>The price is real, read on {fullDay(product.checked_at!)}. Its history and the target are examples.</span></div>
+        <div className="hero-pick" role="group" aria-label="Choose a product">{first.map(item => <button key={item.id} type="button" aria-pressed={item.id === saved.id} aria-label={item.name! + (item.available === false ? ', sold out' : '')} data-gone={item.available === false || undefined} onClick={() => { used.current = true; setChosen(item.id); setTouched(false); }}><Photo product={item} morph={false} />{item.available === false && <small aria-hidden>Sold out</small>}</button>)}<span>{gone ? `It was sold out when we looked on ${fullDay(product.checked_at!)}. Its price history is an example.` : `The price is real, read on ${fullDay(product.checked_at!)}. Its history and the target are examples.`}</span></div>
       </main>
     </Field>
 

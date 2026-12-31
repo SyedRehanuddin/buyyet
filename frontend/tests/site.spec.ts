@@ -95,7 +95,9 @@ test('demo: open a product, change the target, undo, remove', async ({ page }) =
 });
 test('demo: a reset also brings back the first order', async ({ page }) => {
   await page.goto('/#/demo');
-  const names = page.locator('.strip-name strong'), sorting = page.getByRole('group', { name: 'Sort by' }).getByRole('button'), before = await names.allTextContents();
+  const names = page.locator('.strip-name strong'), sorting = page.getByRole('group', { name: 'Sort by' }).getByRole('button');
+  await expect(names).toHaveCount(5);
+  const before = await names.allTextContents();
   await expect(sorting.first()).toHaveAttribute('aria-pressed', 'true');
   await sorting.last().click();
   await expect(sorting.last()).toHaveAttribute('aria-pressed', 'true'); expect(await names.allTextContents()).not.toEqual(before);
